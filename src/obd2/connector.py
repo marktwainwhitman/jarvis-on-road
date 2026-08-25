@@ -25,7 +25,7 @@ class PIDReading:
     """Lectura enriquecida de un PID OBD-II."""
 
     pid: str
-    value: Optional[float]
+    value: Optional[Any]
     unit: Optional[str]
     status: str  # VALID, ZERO, UNAVAILABLE, UNSUPPORTED, COMMUNICATION_ERROR
     raw_value: Optional[str]
@@ -257,7 +257,18 @@ class BluetoothOBDConnection(OBDConnection):
             )
 
         value = _extract_scalar(response.value)
-        ecu = self._extract_ecu(response)
+        if value is None and pid_name == "STATUS" and response.value is not None:
+            value = str(response.value)
+        if value is None:
+            return _error_reading(
+                pid_name,
+                descriptor,
+                "UNAVAILABLE",
+                raw_value=raw,
+                ecu=self._extract_ecu(response, raw),
+            )
+
+        ecu = self._extract_ecu(response, raw)
         status = "ZERO" if value == 0 else "VALID"
         unit = descriptor.unit if descriptor else _unit_from_response(response)
 
@@ -282,20 +293,22 @@ class BluetoothOBDConnection(OBDConnection):
                 parts.append(str(raw))
         return " | ".join(parts) if parts else None
 
-    def _extract_ecu(self, response: Any) -> Optional[str]:
+    def _extract_ecu(self, response: Any, raw: Optional[str] = None) -> Optional[str]:
         import obd
 
         ecu: Optional[str] = None
         if response.messages:
             msg = response.messages[0]
             tx_id = getattr(msg, "tx_id", None)
-            if tx_id is not None:
+            if tx_id is not None and int(tx_id) > 0:
                 ecu = f"0x{int(tx_id):03X}"
-            else:
+            if ecu is None:
+                ecu = _ecu_from_raw(raw)
+            if ecu is None:
                 ecu_flag = getattr(msg, "ecu", None)
                 if ecu_flag is not None:
                     ecu = _ecu_flag_to_name(ecu_flag, obd)
-        if self._ecu_address is None and ecu:
+        if ecu and ecu != "0x000":
             self._ecu_address = ecu
         return ecu or self._ecu_address
 
@@ -376,6 +389,21 @@ def _extract_scalar(value: Any) -> Optional[float]:
 def _unit_from_response(response: Any) -> Optional[str]:
     unit = getattr(response, "unit", None)
     return str(unit) if unit is not None else None
+
+
+def _ecu_from_raw(raw: Optional[str]) -> Optional[str]:
+    if not raw:
+        return None
+    for frame in raw.split("|"):
+        compact = "".join(frame.strip().split()).upper()
+        if len(compact) >= 3:
+            try:
+                can_id = int(compact[:3], 16)
+            except ValueError:
+                continue
+            if 0x700 <= can_id <= 0x7FF:
+                return f"0x{can_id:03X}"
+    return None
 
 
 def _ecu_flag_to_name(flag: int, obd_module: Any) -> str:

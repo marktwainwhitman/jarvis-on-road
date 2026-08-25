@@ -78,6 +78,23 @@ def test_try_connect_creates_connection_on_success(monkeypatch):
     assert reader._connection is fake_conn
 
 
+def test_try_connect_keeps_existing_connected_connection(monkeypatch):
+    fake_conn = FakeConnection(connected=True)
+    reader = _patch_reader(OBD2Reader(connection=None))
+    reader._manage_connection = True
+    reader._connection = fake_conn
+
+    def _create(*a, **k):
+        raise AssertionError("no debe recrear una conexión que sigue activa")
+
+    monkeypatch.setattr(reader_module, "create_obd_connection", _create)
+
+    reader._try_connect()
+
+    assert reader._connection is fake_conn
+    assert fake_conn.closed is False
+
+
 def test_try_connect_keeps_connection_none_on_failure(monkeypatch):
     def _raise(*a, **k):
         raise RuntimeError("adaptador no disponible")
@@ -188,6 +205,21 @@ def test_get_status_is_safe_without_connection():
     assert status["connected"] is False
     assert status["port"] == reader_module.SETTINGS.obd_port
     assert status["pids"] == ["RPM", "SPEED"]
+
+
+def test_disconnected_sample_does_not_query_or_emit_csv_readings():
+    fake_conn = FakeConnection(connected=False)
+    captured = []
+    reader = _patch_reader(
+        OBD2Reader(connection=fake_conn, on_readings=captured.append)
+    )
+    reader._pids = ["RPM", "SPEED"]
+    reader._latest_data = {"dtcs": []}
+
+    sample = reader._read_sample_locked()
+
+    assert sample == {"connected": False, "dtcs": []}
+    assert captured == []
 
 
 def test_read_sample_calls_on_readings_callback():

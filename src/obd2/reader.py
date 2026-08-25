@@ -98,6 +98,9 @@ class OBD2Reader:
     def _try_connect(self) -> None:
         if not self._manage_connection:
             return
+        with self._conn_lock:
+            if self._connection is not None and self._connection.is_connected():
+                return
         now = time.time()
         # Backoff exponencial: empieza en reconnect_interval y duplica en cada
         # fallo consecutivo hasta max_reconnect_interval.
@@ -139,7 +142,12 @@ class OBD2Reader:
 
     def _read_sample_locked(self) -> Dict[str, Any]:
         # Debe llamarse con self._conn_lock adquirido.
-        sample: Dict[str, Any] = {"connected": self._connection.is_connected()}
+        connected = self._connection.is_connected()
+        sample: Dict[str, Any] = {"connected": connected}
+        if not connected:
+            sample["dtcs"] = self._latest_data.get("dtcs", [])
+            return sample
+
         readings: List[PIDReading] = []
         for pid in self._pids:
             try:

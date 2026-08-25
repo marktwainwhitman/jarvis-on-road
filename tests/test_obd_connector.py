@@ -3,9 +3,11 @@
 import pytest
 
 from src.obd2.connector import (
+    BluetoothOBDConnection,
     MockOBDConnection,
     OBDConnection,
     PIDReading,
+    _ecu_from_raw,
     _extract_scalar,
     create_obd_connection,
 )
@@ -104,6 +106,50 @@ def test_extract_scalar_handles_pint_like_objects():
 
 def test_extract_scalar_returns_none_for_non_numeric_strings():
     assert _extract_scalar("not a number") is None
+
+
+def test_ecu_from_raw_extracts_can_response_id():
+    assert _ecu_from_raw("7E804410C2B38") == "0x7E8"
+
+
+def test_ecu_from_raw_handles_spaced_frames():
+    assert _ecu_from_raw("7E8 04 41 0C 2B 38 | 7E9 03 41 0D 5C") == "0x7E8"
+
+
+def test_ecu_from_raw_rejects_invalid_data():
+    assert _ecu_from_raw(None) is None
+    assert _ecu_from_raw("MOCK:RPM") is None
+
+
+def test_status_structured_value_is_preserved_as_text():
+    class FakeMessage:
+        tx_id = 0
+        ecu = None
+
+        def raw(self):
+            return "7E80641010007E000"
+
+    class FakeResponse:
+        value = {"MIL": False, "DTC_count": 0, "ignition_type": "spark"}
+        messages = [FakeMessage()]
+
+        def is_null(self):
+            return False
+
+    class FakeBackend:
+        def query(self, command):
+            return FakeResponse()
+
+    conn = BluetoothOBDConnection.__new__(BluetoothOBDConnection)
+    conn._commands = {"STATUS": object()}
+    conn._connection = FakeBackend()
+    conn._ecu_address = None
+
+    reading = conn.query_pid("STATUS")
+
+    assert reading.status == "VALID"
+    assert "DTC_count" in reading.value
+    assert reading.ecu == "0x7E8"
 
 
 @pytest.mark.parametrize(
