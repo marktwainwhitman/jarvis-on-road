@@ -59,13 +59,18 @@ class LEDController:
         }
 
     async def _get_client(self):
-        from bleak import BleakClient
+        from bleak import BleakClient, BleakScanner
 
         if self._client is not None and self._client.is_connected:
             return self._client
         if self._client is not None:
             await self._reset_client()
-        client = BleakClient(self._mac, timeout=self._ble_timeout)
+        device = await BleakScanner.find_device_by_address(
+            self._mac, timeout=self._ble_timeout
+        )
+        if device is None:
+            raise RuntimeError(f"LEDs BLE {self._mac} no encontrados")
+        client = BleakClient(device, timeout=self._ble_timeout)
         await client.connect()
         self._client = client
         logger.info("Conectado por BLE a LEDs %s", self._mac)
@@ -101,7 +106,7 @@ class LEDController:
         for attempt in range(1, MAX_SEND_ATTEMPTS + 1):
             try:
                 client = await asyncio.wait_for(
-                    self._get_client(), timeout=self._ble_timeout
+                    self._get_client(), timeout=self._ble_timeout * 2
                 )
                 await asyncio.wait_for(
                     client.write_gatt_char(WRITE_CHAR_UUID, data, response=False),

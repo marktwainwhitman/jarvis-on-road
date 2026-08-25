@@ -95,6 +95,25 @@ def test_try_connect_keeps_existing_connected_connection(monkeypatch):
     assert fake_conn.closed is False
 
 
+def test_try_connect_discards_connection_that_did_not_connect(monkeypatch):
+    fake_conn = FakeConnection(connected=False)
+    monkeypatch.setattr(
+        reader_module, "create_obd_connection", lambda *a, **k: fake_conn
+    )
+
+    reader = _patch_reader(OBD2Reader(connection=None))
+    reader._manage_connection = True
+    reader._reconnect_interval = 0
+    reader._max_reconnect_interval = 10000
+    reader._last_connect_attempt = 0.0
+
+    reader._try_connect()
+
+    assert reader._connection is None
+    assert fake_conn.closed is True
+    assert reader._consecutive_failures == 1
+
+
 def test_try_connect_keeps_connection_none_on_failure(monkeypatch):
     def _raise(*a, **k):
         raise RuntimeError("adaptador no disponible")

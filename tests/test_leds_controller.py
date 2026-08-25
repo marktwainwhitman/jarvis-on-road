@@ -9,6 +9,21 @@ import pytest
 from src.leds.controller import CMD_OFF, CMD_ON, WRITE_CHAR_UUID, LEDController
 
 
+class FakeBLEDevice:
+    def __init__(self, address):
+        self.address = address
+
+
+class FakeBleakScanner:
+    found = True
+    calls = []
+
+    @classmethod
+    async def find_device_by_address(cls, address, timeout=10.0):
+        cls.calls.append((address, timeout))
+        return FakeBLEDevice(address) if cls.found else None
+
+
 class FakeBleakClient:
     """Sustituto de `bleak.BleakClient` que registra las escrituras."""
 
@@ -48,9 +63,12 @@ def fake_bleak(monkeypatch):
     FakeBleakClient.fail_connect = False
     FakeBleakClient.fail_write = False
     FakeBleakClient.hang_write = False
+    FakeBleakScanner.found = True
+    FakeBleakScanner.calls = []
 
     fake_module = types.ModuleType("bleak")
     fake_module.BleakClient = FakeBleakClient
+    fake_module.BleakScanner = FakeBleakScanner
     monkeypatch.setitem(sys.modules, "bleak", fake_module)
     yield FakeBleakClient
 
@@ -81,6 +99,7 @@ async def test_turn_on_success_updates_state_and_sends_expected_bytes():
 
     assert ok is True
     assert controller.status["on"] is True
+    assert FakeBleakScanner.calls == [("AA:BB:CC:DD:EE:FF", controller._ble_timeout)]
     client = FakeBleakClient.created_instances[0]
     assert client.written == [(WRITE_CHAR_UUID, bytes.fromhex("7e0404f00001ff00ef"))]
 
@@ -95,6 +114,18 @@ async def test_turn_off_sends_expected_bytes():
     assert controller.status["on"] is False
     client = FakeBleakClient.created_instances[0]
     assert client.written == [(WRITE_CHAR_UUID, CMD_OFF)]
+
+
+@pytest.mark.asyncio
+async def test_device_not_found_does_not_create_client():
+    controller = make_controller()
+    FakeBleakScanner.found = False
+
+    ok = await controller.turn_on()
+
+    assert ok is False
+    assert controller.status["connected"] is False
+    assert FakeBleakClient.created_instances == []
 
 
 @pytest.mark.asyncio

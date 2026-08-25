@@ -126,6 +126,10 @@ class OBD2Reader:
                     timeout=SETTINGS.obd_timeout,
                     fast=SETTINGS.obd_fast,
                 )
+                if not self._connection.is_connected():
+                    self._connection.close()
+                    self._connection = None
+                    raise ConnectionError("El adaptador OBD-II no estableció conexión")
                 self._consecutive_failures = 0
                 logger.info("Conexión OBD-II establecida.")
             except Exception:
