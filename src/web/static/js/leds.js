@@ -61,6 +61,7 @@ async function callLedApi(path, body) {
   try {
     const data = body ? await api[path](body) : await api[path]();
     if (data.state) updateUi(data.state);
+    if (!data.success) elements.status.textContent = 'No se pudo conectar';
     return data.success;
   } catch (err) {
     console.error('Error LED API:', err);

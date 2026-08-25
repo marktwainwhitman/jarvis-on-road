@@ -51,6 +51,7 @@ class LEDController:
     def status(self) -> dict:
         return {
             "enabled": self._enabled,
+            "connected": bool(self._client is not None and self._client.is_connected),
             "mac_address": self._mac,
             "on": self._state["on"],
             "brightness": self._state["brightness"],
@@ -62,6 +63,8 @@ class LEDController:
 
         if self._client is not None and self._client.is_connected:
             return self._client
+        if self._client is not None:
+            await self._reset_client()
         client = BleakClient(self._mac, timeout=self._ble_timeout)
         await client.connect()
         self._client = client

@@ -21,6 +21,7 @@ class FakeBleakClient:
         self.mac_address = mac_address
         self.timeout = timeout
         self.is_connected = False
+        self.disconnect_calls = 0
         self.written = []
         FakeBleakClient.created_instances.append(self)
 
@@ -30,6 +31,7 @@ class FakeBleakClient:
         self.is_connected = True
 
     async def disconnect(self):
+        self.disconnect_calls += 1
         self.is_connected = False
 
     async def write_gatt_char(self, uuid, data, response=False):
@@ -131,6 +133,8 @@ async def test_reconnects_after_failed_command():
     await controller.turn_off()
 
     assert len(FakeBleakClient.created_instances) == 2
+    assert first_client.disconnect_calls == 1
+    assert controller.status["connected"] is True
 
 
 @pytest.mark.asyncio
