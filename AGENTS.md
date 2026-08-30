@@ -64,6 +64,50 @@ Endpoints estáticos clave para la PWA:
 - `/sw.js`
 - `/static/index.html`
 
+## PIDs del Kia Ceed 2025 1.0 T-GDi
+
+### PIDs estándar (Mode 01) — implementados
+
+RPM, SPEED, ENGINE_LOAD, COOLANT_TEMP, INTAKE_TEMP, MAF, INTAKE_PRESSURE,
+SHORT_FUEL_TRIM_1, LONG_FUEL_TRIM_1, CONTROL_MODULE_VOLTAGE, THROTTLE_POS,
+RELATIVE_THROTTLE_POS, ACCELERATOR_POS_D, ACCELERATOR_POS_E,
+THROTTLE_ACTUATOR, TIMING_ADVANCE, EGR_ERROR, RUN_TIME, O2_B1S2,
+O2_S1_WR_CURRENT, COMMANDED_EQUIV_RATIO, CATALYST_TEMP_B1S1,
+ABSOLUTE_LOAD, BAROMETRIC_PRESSURE, FUEL_RAIL_PRESSURE_DIRECT,
+EVAPORATIVE_PURGE, AMBIANT_AIR_TEMP, STATUS.
+
+### PIDs no soportados por la ECU (Mode 01)
+
+COOLANT_TEMP (05h), FUEL_PRESSURE (0Ah), FUEL_LEVEL (2Fh),
+O2_B1S1 (14h), CATALYST_TEMP_B1S2 (3Eh) — la ECU devuelve null.
+COOLANT_TEMP se mantiene en la lista porque podría responder en
+condiciones diferentes; los demás se han eliminado.
+
+### PIDs del fabricante (Mode 22) — NO implementados
+
+Estos PIDs aparecen en Car Scanner pero requieren comandos Mode 22
+(Hyundai/Kia específicos) que `python-obd` 0.7.3 no soporta sin
+extensiones personalizadas:
+
+- Coolant Temperature A / B (sensores ECT del fabricante)
+- GPF upstream exhaust temperature sensor 1 / 2
+- Injection time cilindros 1, 2, 3
+- Desired boost pressure upstream throttle valve
+- Boost pressure upstream throttle valve
+- A/C pressure
+- Battery voltage after ignition key on
+
+Para implementarlos en el futuro se necesitaría:
+1. Capturar los PIDs exactos desde Car Scanner (Modo + PID + fórmula).
+2. Registrar comandos OBD personalizados con `obd.OBDCommand`.
+3. Escribir decodificadores específicos.
+
+## Pausa de CSV con motor apagado
+
+Cuando RPM=0 durante más de `OBD_ENGINE_OFF_PAUSE` segundos (por defecto 30),
+se deja de escribir en el CSV. La grabación se reanuda automáticamente cuando
+RPM vuelve a ser > 0. Los datos siguen disponibles en la PWA vía WebSocket.
+
 ## Restricciones del frontend
 
 - El frontend no accede al hardware.

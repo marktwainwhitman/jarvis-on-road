@@ -42,6 +42,9 @@ class OBD2Reader:
         self._last_dtc_read: float = 0.0
         self._last_connect_attempt: float = 0.0
         self._consecutive_failures = 0
+        self._engine_off_pause = SETTINGS.obd_engine_off_pause
+        self._engine_off_since: Optional[float] = None  # timestamp RPM=0
+        self._csv_paused = False
         self._running = False
         self._thread: threading.Thread | None = None
         # Protege el cache de muestras leidas por el hilo lector y consultado
@@ -162,7 +165,30 @@ class OBD2Reader:
                 logger.exception("Error leyendo PID %s", pid)
                 sample[pid] = None
 
-        if self._on_readings is not None:
+        # Pausar CSV cuando el motor lleva apagado (RPM=0) más de N segundos.
+        should_write_csv = True
+        if self._engine_off_pause > 0:
+            rpm_value = sample.get("RPM")
+            now_ts = time.time()
+            if rpm_value is None or rpm_value == 0:
+                if self._engine_off_since is None:
+                    self._engine_off_since = now_ts
+                elapsed_off = now_ts - self._engine_off_since
+                if elapsed_off >= self._engine_off_pause:
+                    should_write_csv = False
+                    if not self._csv_paused:
+                        logger.info(
+                            "Motor apagado %.0fs — CSV pausado.",
+                            elapsed_off,
+                        )
+                        self._csv_paused = True
+            else:
+                if self._csv_paused:
+                    logger.info("Motor encendido — CSV reanudado.")
+                self._engine_off_since = None
+                self._csv_paused = False
+
+        if should_write_csv and self._on_readings is not None:
             try:
                 self._on_readings(readings)
             except Exception:

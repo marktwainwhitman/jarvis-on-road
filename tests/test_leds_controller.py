@@ -169,7 +169,21 @@ async def test_reconnects_after_failed_command():
 
 
 @pytest.mark.asyncio
-async def test_set_color_applies_current_brightness():
+async def test_set_brightness_uses_bleddm_native_command():
+    controller = make_controller()
+
+    await controller.set_brightness(50)
+
+    client = FakeBleakClient.created_instances[-1]
+    assert client.written[-1] == (
+        WRITE_CHAR_UUID,
+        bytes([0x7E, 0x04, 0x01, 50, 0xFF, 0x00, 0xFF, 0x00, 0xEF]),
+    )
+    assert controller.status["brightness"] == 50
+
+
+@pytest.mark.asyncio
+async def test_set_color_uses_bleddm_command_without_scaling_rgb():
     controller = make_controller()
     await controller.set_brightness(50)
 
@@ -177,8 +191,7 @@ async def test_set_color_applies_current_brightness():
 
     client = FakeBleakClient.created_instances[-1]
     _, data = client.written[-1]
-    # 50% de brillo sobre (200, 100, 40) -> (100, 50, 20)
-    assert data == bytes([0x7E, 0x07, 0x05, 0x03, 100, 50, 20, 0x00, 0xEF])
+    assert data == bytes([0x7E, 0x00, 0x05, 0x03, 200, 100, 40, 0x00, 0xEF])
     assert controller.status["color"] == [200, 100, 40]
     assert controller.status["brightness"] == 50
 

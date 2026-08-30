@@ -1,8 +1,8 @@
-"""Controlador BLE para tiras LED ELK-BLEDOM (Zengge)."""
+"""Controlador BLE para tiras LED ELK-BLEDDM (Lotus Lantern X)."""
 
 import asyncio
 import logging
-from typing import Callable, Optional, Tuple
+from typing import Callable, Optional
 
 from src.config import SETTINGS
 
@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 SERVICE_UUID = "0000fff0-0000-1000-8000-00805f9b34fb"
 WRITE_CHAR_UUID = "0000fff3-0000-1000-8000-00805f9b34fb"
 
-# Comandos ON/OFF para ELK-BLEDOM/Zengge (formato 9 bytes).
+# Comandos ON/OFF para ELK-BLEDDM/Zengge (formato 9 bytes).
 # LotusLantern/elkbledom: 7E 04 04 <on/off> 00 <flag> FF 00 EF.
 # Para encender se usa 0xF0; para apagar 0x00.
 CMD_ON = bytes.fromhex("7e0404f00001ff00ef")
@@ -21,7 +21,7 @@ MAX_SEND_ATTEMPTS = 2
 
 
 class LEDController:
-    """Controla una tira LED BLE tipo ELK-BLEDOM usando Bleak.
+    """Controla una tira LED BLE tipo ELK-BLEDDM usando Bleak.
 
     Mantiene una conexión BLE persistente para evitar el coste de
     reconectar en cada comando, y serializa los comandos con un lock
@@ -155,9 +155,7 @@ class LEDController:
 
     async def set_color(self, r: int, g: int, b: int) -> bool:
         def build():
-            brightness = self._state["brightness"]
-            rr, gg, bb = self._apply_brightness(r, g, b, brightness)
-            return bytes([0x7E, 0x07, 0x05, 0x03, rr, gg, bb, 0x00, 0xEF])
+            return bytes([0x7E, 0x00, 0x05, 0x03, r, g, b, 0x00, 0xEF])
 
         def apply():
             self._state["color"] = (r, g, b)
@@ -168,20 +166,9 @@ class LEDController:
         brightness = max(0, min(brightness, 100))
 
         def build():
-            r, g, b = self._state["color"]
-            rr, gg, bb = self._apply_brightness(r, g, b, brightness)
-            return bytes([0x7E, 0x07, 0x05, 0x03, rr, gg, bb, 0x00, 0xEF])
+            return bytes([0x7E, 0x04, 0x01, brightness, 0xFF, 0x00, 0xFF, 0x00, 0xEF])
 
         def apply():
             self._state["brightness"] = brightness
 
         return await self._send_cmd(build, apply)
-
-    @staticmethod
-    def _apply_brightness(r: int, g: int, b: int, brightness: int) -> Tuple[int, int, int]:
-        factor = brightness / 100.0
-        return (
-            max(0, min(255, int(r * factor))),
-            max(0, min(255, int(g * factor))),
-            max(0, min(255, int(b * factor))),
-        )

@@ -9,22 +9,24 @@ from src.obd2.reader import OBD2Reader
 
 
 class FakeConnection:
-    def __init__(self, connected=True):
+    def __init__(self, connected=True, rpm=42.0):
         self._connected = connected
+        self._rpm = rpm
         self.closed = False
 
     def is_connected(self):
         return self._connected
 
     def query(self, pid_name):
-        return 42
+        return self._rpm if pid_name == "RPM" else 42
 
     def query_pid(self, pid_name):
+        value = self._rpm if pid_name == "RPM" else 42.0
         return PIDReading(
             pid=pid_name,
-            value=42.0,
+            value=value,
             unit=None,
-            status="VALID",
+            status="ZERO" if value == 0 else "VALID",
             raw_value=f"FAKE:{pid_name}",
             ecu="FAKE",
         )
@@ -259,3 +261,89 @@ def test_read_sample_calls_on_readings_callback():
     assert sample["SPEED"] == 42
     assert len(captured) == 1
     assert {r.pid for r in captured[0]} == {"RPM", "SPEED"}
+
+
+# ---------------------------------------------------------------------------
+# Tests de pausa CSV con motor apagado (RPM=0)
+# ---------------------------------------------------------------------------
+
+
+def test_csv_pause_when_engine_off_for_long():
+    """El CSV se pausa cuando RPM=0 durante más de engine_off_pause."""
+    fake_conn = FakeConnection(connected=True, rpm=0.0)
+    captured = []
+
+    reader = _patch_reader(
+        OBD2Reader(connection=fake_conn, on_readings=captured.append)
+    )
+    reader._pids = ["RPM", "SPEED"]
+    reader._dtc_interval = 1000.0
+    reader._last_dtc_read = time.time()
+    reader._engine_off_pause = 5.0
+    # Simular que RPM=0 lleva 10 segundos
+    reader._engine_off_since = time.time() - 10.0
+
+    reader._read_sample_locked()
+
+    assert captured == [], "No debe escribir CSV con motor apagado > pause"
+    assert reader._csv_paused is True
+
+
+def test_csv_not_paused_when_engine_off_briefly():
+    """El CSV sigue activo si RPM=0 lleva poco tiempo."""
+    fake_conn = FakeConnection(connected=True, rpm=0.0)
+    captured = []
+
+    reader = _patch_reader(
+        OBD2Reader(connection=fake_conn, on_readings=captured.append)
+    )
+    reader._pids = ["RPM", "SPEED"]
+    reader._dtc_interval = 1000.0
+    reader._last_dtc_read = time.time()
+    reader._engine_off_pause = 30.0
+    reader._engine_off_since = time.time() - 5.0  # solo 5s apagado
+
+    reader._read_sample_locked()
+
+    assert len(captured) == 1, "Debe escribir CSV si no ha pasado el umbral"
+    assert reader._csv_paused is False
+
+
+def test_csv_resumes_when_engine_starts():
+    """El CSV se reanuda cuando RPM vuelve a ser > 0."""
+    fake_conn = FakeConnection(connected=True, rpm=850.0)
+    captured = []
+
+    reader = _patch_reader(
+        OBD2Reader(connection=fake_conn, on_readings=captured.append)
+    )
+    reader._pids = ["RPM", "SPEED"]
+    reader._dtc_interval = 1000.0
+    reader._last_dtc_read = time.time()
+    reader._engine_off_pause = 5.0
+    reader._engine_off_since = time.time() - 100.0
+    reader._csv_paused = True
+
+    reader._read_sample_locked()
+
+    assert len(captured) == 1, "Debe reanudar CSV al encender motor"
+    assert reader._csv_paused is False
+    assert reader._engine_off_since is None
+
+
+def test_csv_writes_normally_when_pause_disabled():
+    """Con engine_off_pause=0 el CSV graba siempre."""
+    fake_conn = FakeConnection(connected=True, rpm=0.0)
+    captured = []
+
+    reader = _patch_reader(
+        OBD2Reader(connection=fake_conn, on_readings=captured.append)
+    )
+    reader._pids = ["RPM", "SPEED"]
+    reader._dtc_interval = 1000.0
+    reader._last_dtc_read = time.time()
+    reader._engine_off_pause = 0
+
+    reader._read_sample_locked()
+
+    assert len(captured) == 1, "Debe escribir CSV si la pausa está desactivada"

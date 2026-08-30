@@ -435,20 +435,24 @@ def _generate_mock_reading(pid_name: str) -> Tuple[str, Optional[float]]:
         return raw, float(random.randint(70, 100))
     if pid_name == "ENGINE_LOAD":
         return raw, round(random.uniform(0.0, 80.0), 1)
-    if pid_name == "THROTTLE_POS":
+    if pid_name in ("THROTTLE_POS", "RELATIVE_THROTTLE_POS", "THROTTLE_ACTUATOR"):
         return raw, round(random.uniform(0.0, 60.0), 1)
+    if pid_name in ("ACCELERATOR_POS_D", "ACCELERATOR_POS_E"):
+        return raw, round(random.uniform(10.0, 80.0), 1)
     if pid_name == "INTAKE_TEMP":
         return raw, float(random.randint(15, 45))
-    if pid_name == "FUEL_LEVEL":
-        return raw, round(random.uniform(20.0, 90.0), 1)
+    if pid_name == "AMBIANT_AIR_TEMP":
+        return raw, float(random.randint(10, 40))
     if pid_name == "MAF":
         return raw, round(random.uniform(5.0, 60.0), 2)
     if pid_name == "INTAKE_PRESSURE":
         return raw, float(random.randint(30, 110))
+    if pid_name == "BAROMETRIC_PRESSURE":
+        return raw, float(random.randint(95, 105))
     if pid_name in ("SHORT_FUEL_TRIM_1", "LONG_FUEL_TRIM_1", "EGR_ERROR"):
         return raw, round(random.uniform(-10.0, 10.0), 2)
-    if pid_name == "FUEL_PRESSURE":
-        return raw, float(random.randint(200, 400))
+    if pid_name == "FUEL_RAIL_PRESSURE_DIRECT":
+        return raw, float(random.randint(3000, 20000))
     if pid_name == "CONTROL_MODULE_VOLTAGE":
         return raw, round(random.uniform(12.0, 14.8), 2)
     if pid_name == "TIMING_ADVANCE":
@@ -457,6 +461,16 @@ def _generate_mock_reading(pid_name: str) -> Tuple[str, Optional[float]]:
         return raw, float(random.randint(0, 3600))
     if pid_name in ("O2_B1S1", "O2_B1S2"):
         return raw, round(random.uniform(0.0, 1.0), 3)
+    if pid_name == "O2_S1_WR_CURRENT":
+        return raw, round(random.uniform(-5.0, 5.0), 3)
+    if pid_name == "COMMANDED_EQUIV_RATIO":
+        return raw, round(random.uniform(0.8, 1.2), 3)
+    if pid_name == "ABSOLUTE_LOAD":
+        return raw, round(random.uniform(0.0, 100.0), 1)
+    if pid_name == "EVAPORATIVE_PURGE":
+        return raw, round(random.uniform(0.0, 100.0), 1)
+    if pid_name == "CATALYST_TEMP_B1S1":
+        return raw, round(random.uniform(200.0, 600.0), 1)
     return raw, float(random.randint(0, 255))
 
 

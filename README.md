@@ -16,7 +16,7 @@ En esta fase el sistema:
 2. Lee periódicamente un conjunto básico de PIDs.
 3. Evalúa los valores frente a umbrales recomendados y genera alertas.
 4. Lee códigos de avería (DTC) del coche y los muestra en la web.
-5. Controla luces LED BLE del coche (ELK-BLEDOM / Zengge).
+5. Controla luces LED BLE del coche (ELK-BLEDDM / Zengge).
 6. Expone los datos a través de una API REST y una página web.
 7. Envía los datos y alertas en tiempo real mediante WebSocket.
 
@@ -144,7 +144,7 @@ http://localhost:8000
 | `OBD_ALERT_<PID>_WARN` | Margen sobre el máximo antes de advertencia (p. ej. `OBD_ALERT_RPM_WARN=500`) | ver `src/obd2/alerts.py` |
 | `OBD_ALERT_<PID>_CRIT` | Margen sobre el máximo antes de crítico (p. ej. `OBD_ALERT_RPM_CRIT=1000`) | ver `src/obd2/alerts.py` |
 | `LED_ENABLED` | `true` para activar el control de luces LED BLE | `false` |
-| `LED_MAC` | Dirección MAC de las luces LED ELK-BLEDOM | `""` |
+| `LED_MAC` | Dirección MAC de las luces LED ELK-BLEDDM | `""` |
 | `LED_BLE_TIMEOUT` | Segundos de timeout para operaciones BLE (conexión/escritura) | `15.0` |
 | `JARVIS_DB_PATH` | Ruta del fichero SQLite con el histórico de datos OBD-II | `data/jarvis.db` |
 | `JARVIS_DB_RETENTION_DAYS` | Días que se conservan las lecturas en crudo antes de purgarse (los agregados horarios se conservan siempre) | `30` |
@@ -407,10 +407,10 @@ disponible sin tener que ejecutar nada manualmente.
   root no añade una superficie de riesgo significativa adicional en este
   despliegue de un solo dispositivo personal.
 
-## Luces LED BLE (ELK-BLEDOM / Zengge)
+## Luces LED BLE (ELK-BLEDDM / Zengge)
 
-El panel web incluye un control para luces LED del coche que usen el protocolo
-ELK-BLEDOM (apps tipo *duoCo Strip*, *Lotus Lantern*, *Happy Lighting*),
+El panel web incluye un control para las luces `ELK-BLEDDM` de este coche que
+usan la aplicación *Lotus Lantern X*,
 con UUIDs:
 
 - **Service UUID:** `0000fff0-0000-1000-8000-00805f9b34fb`
@@ -475,7 +475,7 @@ Desde la Raspberry Pi:
 bluetoothctl scan on
 ```
 
-Busca un dispositivo llamado `ELK-BLEDOM` o similar y anota su dirección MAC.
+Busca el dispositivo llamado `ELK-BLEDDM` y anota su dirección MAC.
 
 ## Histórico de datos OBD-II (SQLite)
 
@@ -517,7 +517,7 @@ jarvis-on-road/
 │   │   └── settings.py      # configuración centralizada
 │   ├── leds/
 │   │   ├── __init__.py
-│   │   ├── controller.py    # controlador BLE ELK-BLEDOM
+│   │   ├── controller.py    # controlador BLE ELK-BLEDDM
 │   │   └── scheduler.py     # automatización día/noche (amanecer/atardecer)
 │   ├── obd2/
 │   │   ├── __init__.py
