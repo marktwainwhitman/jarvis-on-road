@@ -23,9 +23,6 @@ class Settings:
     obd_max_reconnect_interval: float = float(os.getenv("OBD_MAX_RECONNECT_INTERVAL", "300.0"))
     obd_csv_dir: str = os.getenv("OBD_CSV_DIR", "data/obd")
     obd_log_path: str = os.getenv("OBD_LOG_PATH", "logs/jarvis.log")
-    # Segundos con RPM=0 antes de pausar la grabación CSV (motor apagado).
-    # 0 = desactivado (graba siempre). Por defecto 30 s.
-    obd_engine_off_pause: float = float(os.getenv("OBD_ENGINE_OFF_PAUSE", "30"))
     led_enabled: bool = os.getenv("LED_ENABLED", "false").lower() in ("1", "true", "yes")
     led_mac: str = os.getenv("LED_MAC", "")
     led_ble_timeout: float = float(os.getenv("LED_BLE_TIMEOUT", "15.0"))

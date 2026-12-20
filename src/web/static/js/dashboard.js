@@ -71,6 +71,7 @@ function renderCards(data, pidStatus) {
   for (const [pid, value] of Object.entries(data)) {
     if (
       pid.startsWith('_') ||
+      pid === 'power' ||
       pid === 'connected' ||
       pid === 'alerts' ||
       pid === 'dtcs' ||
@@ -172,6 +173,15 @@ function renderDtcs(dtcs) {
 
 export function render(data) {
   const connected = data.connected === true;
+
+  const engine = document.getElementById('engine-state');
+  const labels = {
+    running: 'Motor en marcha · Registro activo',
+    stopped: 'Motor parado · Registro en pausa',
+    unknown: 'Sin lectura válida de RPM · Registro en pausa',
+    disconnected: 'OBD desconectado · Registro en pausa',
+  };
+  if (engine) engine.textContent = labels[data._engine_state] || 'Esperando señal del motor…';
 
   const obdChip = document.getElementById('obd-chip');
   if (obdChip) {

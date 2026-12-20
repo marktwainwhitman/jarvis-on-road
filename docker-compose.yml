@@ -5,7 +5,9 @@ services:
     restart: unless-stopped
     # network_mode: host hace que el contenedor comparta la pila TCP del host;
     # no es necesario (ni efectivo) publicar puertos.
+    stop_grace_period: 25s
     volumes:
+      - /run/jarvis-power:/run/jarvis-power:ro
       - .:/app
       # LEDs BLE (ELK-BLEDDM): bleak usa BlueZ a través de D-Bus. El puerto
       # serie /dev/rfcomm0 para el OBD-II se crea en el host (vía
@@ -30,7 +32,6 @@ services:
       # usa esta misma MAC como valor por defecto).
       - OBD_BT_MAC=04:25:E8:5B:01:EB
       - OBD_PIDS=RPM,SPEED,ENGINE_LOAD,COOLANT_TEMP,INTAKE_TEMP,MAF,INTAKE_PRESSURE,SHORT_FUEL_TRIM_1,LONG_FUEL_TRIM_1,CONTROL_MODULE_VOLTAGE,THROTTLE_POS,RELATIVE_THROTTLE_POS,ACCELERATOR_POS_D,ACCELERATOR_POS_E,THROTTLE_ACTUATOR,TIMING_ADVANCE,EGR_ERROR,RUN_TIME,O2_B1S2,O2_S1_WR_CURRENT,COMMANDED_EQUIV_RATIO,CATALYST_TEMP_B1S1,ABSOLUTE_LOAD,BAROMETRIC_PRESSURE,FUEL_RAIL_PRESSURE_DIRECT,EVAPORATIVE_PURGE,AMBIANT_AIR_TEMP,STATUS
-      - OBD_ENGINE_OFF_PAUSE=30
       - TZ=Europe/Madrid
       - JARVIS_HOST=0.0.0.0
       - JARVIS_PORT=8000

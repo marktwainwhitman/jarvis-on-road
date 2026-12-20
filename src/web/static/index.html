@@ -44,6 +44,7 @@
         </div>
       </div>
 
+      <div id="engine-state" class="empty-state" role="status">Esperando señal del motor…</div>
       <div id="obd-grid" class="card-grid"></div>
 
       <div id="last-update" class="empty-state">Esperando datos…</div>
@@ -75,6 +76,24 @@
 
     <section id="tab-alerts" class="tab" aria-label="Alertas y diagnóstico">
       <div class="panel">
+        <h2>Alimentación</h2>
+        <p id="power-state" role="status">Conectando…</p>
+        <button id="power-off" type="button" disabled>Apagar Raspberry Pi</button>
+        <p id="power-result" role="alert"></p>
+        <dialog id="power-dialog">
+          <form id="power-form">
+            <h2>¿Apagar la Raspberry Pi?</h2>
+            <p>Se cerrará JARVIS y perderás la conexión. Hazlo con el coche estacionado.</p>
+            <label>Clave de apagado
+              <input id="power-key" type="password" autocomplete="off" required
+                     minlength="16" maxlength="64" pattern="[a-zA-Z0-9]+" />
+            </label>
+            <button type="button" id="power-cancel">Cancelar</button>
+            <button type="submit">Confirmar apagado</button>
+          </form>
+        </dialog>
+      </div>
+      <div class="panel">
         <h2>Alertas activas</h2>
         <div id="alerts-list">
           <div class="empty-state">No hay alertas activas</div>
@@ -88,6 +107,15 @@
         </div>
       </div>
     </section>
+    <section id="tab-trips" class="tab" aria-label="Trayectos">
+      <div class="panel">
+        <h2>Trayectos</h2>
+        <p class="trip-note">Distancia estimada por OBD. La media incluye el ralentí y excluye las paradas con el motor apagado y los intervalos sin datos.</p>
+        <div id="trips-status" role="status"></div>
+      </div>
+      <div id="trips-list"></div>
+      <button id="trips-more" type="button" hidden>Ver anteriores</button>
+    </section>
   </main>
 
   <nav aria-label="Navegación principal">
@@ -96,6 +124,9 @@
         <button data-tab="tab-dashboard" class="active" type="button" aria-label="Panel principal">
           <span>Panel</span>
         </button>
+      </li>
+      <li>
+        <button data-tab="tab-trips" type="button">Trayectos</button>
       </li>
       <li>
         <button data-tab="tab-leds" type="button" aria-label="Luces LED">

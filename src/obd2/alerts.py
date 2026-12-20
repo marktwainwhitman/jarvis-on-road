@@ -139,7 +139,7 @@ def evaluate(data: Dict[str, Any]) -> Dict[str, Any]:
     global_level = "ok"
 
     for pid, raw_value in data.items():
-        if pid in ("connected", "_last_update", "alerts"):
+        if pid.startswith("_") or pid in ("connected", "alerts"):
             continue
         threshold = THRESHOLDS.get(pid)
         value = _to_float(raw_value)

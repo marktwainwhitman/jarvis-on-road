@@ -91,7 +91,25 @@ def main() -> None:
     if led_scheduler.auto_enabled:
         logger.info("Automatización día/noche de LEDs activada.")
 
-    app = create_app(reader, led_controller, history_store, led_scheduler)
+    closed = False
+
+    def close_storage():
+        # Uvicorn may re-raise SIGTERM before run() returns to the caller.
+        nonlocal closed
+        if closed:
+            return
+        closed = True
+        reader.stop()
+        if history_store:
+            history_store.stop()
+        if csv_logger is not None:
+            try:
+                csv_logger.close()
+            except Exception:
+                logger.exception("Error cerrando CSV logger")
+        logger.info("Sistema detenido.")
+
+    app = create_app(reader, led_controller, history_store, led_scheduler, on_shutdown=close_storage)
 
     logger.info(
         "Servidor web disponible en http://%s:%s", SETTINGS.host, SETTINGS.port
@@ -106,15 +124,7 @@ def main() -> None:
     except KeyboardInterrupt:
         logger.info("Interrupción recibida, cerrando...")
     finally:
-        reader.stop()
-        if history_store:
-            history_store.stop()
-        if csv_logger is not None:
-            try:
-                csv_logger.close()
-            except Exception:
-                logger.exception("Error cerrando CSV logger")
-        logger.info("Sistema detenido.")
+        close_storage()
 
 
 if __name__ == "__main__":

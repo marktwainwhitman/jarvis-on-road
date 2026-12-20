@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional
 from src.obd2.alerts import evaluate
 
 from .database import connect, init_schema
+from .trips import TripTracker, save_trip
 
 logger = logging.getLogger(__name__)
 
@@ -58,11 +59,14 @@ class HistoryStore:
         self._retention_days = retention_days
         self._flush_interval = flush_interval
 
+        self._trips = None
+        self._pending_trip = None
         self._buffer: List[tuple] = []
         self._buffer_lock = threading.Lock()
 
         self._last_alert_level: Dict[str, str] = {}
         self._last_dtc_codes: set = set()
+        self._last_engine_state: Optional[str] = None
 
         self._last_rollup_hour: Optional[int] = None
 
@@ -81,6 +85,7 @@ class HistoryStore:
             return
         self._write_conn = connect(self._db_path)
         init_schema(self._write_conn)
+        self._trips = TripTracker(self._write_conn)
         self._running = True
         self._stop_event.clear()
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -91,7 +96,9 @@ class HistoryStore:
         self._running = False
         self._stop_event.set()
         if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=5.0)
+            self._thread.join()
+        if self._trips and self._trips.trip:
+            self._pending_trip = dict(self._trips.trip.snapshot(), status="finished")
         self._flush()
         if self._write_conn is not None:
             self._write_conn.close()
@@ -120,20 +127,29 @@ class HistoryStore:
             ts = int(time.time())
             rows = []
             for pid, raw_value in sample.items():
-                if pid in IGNORED_KEYS or pid == "dtcs":
+                if pid.startswith("_") or pid in IGNORED_KEYS or pid == "dtcs":
                     continue
                 value = _to_float(raw_value)
                 if value is not None:
                     rows.append((ts, pid, value))
-            if rows:
-                with self._buffer_lock:
-                    self._buffer.extend(rows)
+            with self._buffer_lock:
+                self._buffer.extend(rows)
+                if self._trips:
+                    snapshot = self._trips.record(ts, sample)
+                    if snapshot:
+                        self._pending_trip = snapshot
 
             self._record_events(ts, sample)
         except Exception:
             logger.exception("Error registrando muestra en el historial")
 
     def _record_events(self, ts: int, sample: Dict[str, Any]) -> None:
+        state = sample.get("_engine_state")
+        if state in ("running", "stopped") and state != self._last_engine_state:
+            message = "Motor en marcha" if state == "running" else "Motor parado"
+            self._queue_event(ts, "engine", code=state, message=message)
+            self._last_engine_state = state
+
         alerts = evaluate(sample)
         for pid, status in alerts["pids"].items():
             level = status["level"]
@@ -171,8 +187,9 @@ class HistoryStore:
         if self._write_conn is None:
             return
         with self._buffer_lock:
-            if not self._buffer:
+            if not self._buffer and not self._pending_trip:
                 return
+            trip, self._pending_trip = self._pending_trip, None
             batch = self._buffer
             self._buffer = []
 
@@ -180,6 +197,8 @@ class HistoryStore:
         events = [row[1:] for row in batch if row[0] == "__event__"]
 
         try:
+            if trip:
+                save_trip(self._write_conn, trip)
             if readings:
                 self._write_conn.executemany(
                     "INSERT INTO readings (ts, pid, value) VALUES (?, ?, ?)", readings
@@ -194,6 +213,8 @@ class HistoryStore:
         except Exception:
             logger.exception("Error volcando historial a SQLite")
             self._write_conn.rollback()
+            with self._buffer_lock:
+                self._pending_trip = self._pending_trip or trip
 
     def _maybe_rollup(self) -> None:
         current_hour = int(time.time()) // HOUR_SECONDS
@@ -249,6 +270,21 @@ class HistoryStore:
         conn = connect(self._db_path)
         init_schema(conn)
         return conn
+
+    def get_trips(self, limit=20, before=None):
+        conn = connect(self._db_path)
+        try:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute("""
+                SELECT id, started, duration, status, idle, measured,
+                       CASE WHEN measured > 0 THEN distance END AS distance,
+                       distance * 3600 / NULLIF(measured, 0) AS avg_speed,
+                       max_speed, max_rpm, max_coolant
+                FROM trips WHERE id < ? ORDER BY id DESC LIMIT ?
+            """, (before or 2**63 - 1, limit))
+            return [dict(row) for row in rows]
+        finally:
+            conn.close()
 
     def get_readings(self, pid: str, since_ts: float, limit: int = 5000) -> List[Dict[str, Any]]:
         conn = self._connect_readonly()

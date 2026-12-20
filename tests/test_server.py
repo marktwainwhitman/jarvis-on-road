@@ -261,3 +261,25 @@ def test_websocket_receives_data(client, mock_reader):
     with client.websocket_connect("/ws") as ws:
         data = ws.receive_json()
         assert data["RPM"] == 1500
+
+
+@pytest.mark.parametrize("origin,confirm,expected", [
+    ("http://testserver", True, "accepted"),
+    ("http://other", True, "denied"),
+    ("http://testserver", False, "denied"),
+])
+def test_power_ws(client, monkeypatch, origin, confirm, expected):
+    control = AsyncMock(side_effect=lambda cmd: "usb" if cmd == "status" else "accepted")
+    monkeypatch.setattr("src.web.server.power_command", control)
+    with client.websocket_connect("/ws", headers={"origin": origin}) as ws:
+        assert ws.receive_json()["power"] == "usb"
+        ws.send_json({"action": "shutdown", "confirm": confirm, "key": "a" * 20})
+        assert ws.receive_json()["result"] == expected
+        assert control.await_count == (2 if expected == "accepted" else 1)
+
+
+def test_lifespan_closes_storage(mock_reader, mock_led_controller):
+    close = MagicMock()
+    with TestClient(create_app(mock_reader, mock_led_controller, on_shutdown=close)):
+        close.assert_not_called()
+    close.assert_called_once()

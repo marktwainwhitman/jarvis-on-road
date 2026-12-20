@@ -102,11 +102,12 @@ Para implementarlos en el futuro se necesitaría:
 2. Registrar comandos OBD personalizados con `obd.OBDCommand`.
 3. Escribir decodificadores específicos.
 
-## Pausa de CSV con motor apagado
+## Registro según el motor
 
-Cuando RPM=0 durante más de `OBD_ENGINE_OFF_PAUSE` segundos (por defecto 30),
-se deja de escribir en el CSV. La grabación se reanuda automáticamente cuando
-RPM vuelve a ser > 0. Los datos siguen disponibles en la PWA vía WebSocket.
+El lector selecciona una sola vez las lecturas para CSV y SQLite. Solo graba la
+telemetría ordinaria con RPM válidas positivas. Con RPM cero guarda como máximo
+un voltaje por minuto. Una lectura ausente no equivale a motor parado.
+La PWA conserva los datos en vivo. Ver README para los eventos y Start-Stop.
 
 ## Restricciones del frontend
 

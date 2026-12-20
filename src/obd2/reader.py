@@ -1,6 +1,7 @@
 """Lector periódico de datos OBD-II."""
 
 import logging
+import math
 import threading
 import time
 from datetime import datetime, timezone
@@ -42,9 +43,7 @@ class OBD2Reader:
         self._last_dtc_read: float = 0.0
         self._last_connect_attempt: float = 0.0
         self._consecutive_failures = 0
-        self._engine_off_pause = SETTINGS.obd_engine_off_pause
-        self._engine_off_since: Optional[float] = None  # timestamp RPM=0
-        self._csv_paused = False
+        self._last_stopped_voltage: Optional[float] = None
         self._running = False
         self._thread: threading.Thread | None = None
         # Protege el cache de muestras leidas por el hilo lector y consultado
@@ -86,16 +85,16 @@ class OBD2Reader:
                 if self._connection is not None:
                     sample = self._read_sample_locked()
                 else:
-                    sample = {"connected": False, "dtcs": []}
+                    sample = {"connected": False, "dtcs": self._latest_data.get("dtcs", [])}
                 with self._lock:
                     self._latest_data = sample
                     self._last_update = datetime.now(timezone.utc).isoformat()
 
-            if self._on_sample is not None:
+            if not sample["connected"] and self._on_sample is not None:
                 try:
-                    self._on_sample(sample)
+                    self._on_sample({**sample, "_engine_state": "disconnected"})
                 except Exception:
-                    logger.exception("Error en callback on_sample")
+                    logger.exception("Error notificando desconexión OBD")
             time.sleep(self._interval)
 
     def _try_connect(self) -> None:
@@ -165,34 +164,15 @@ class OBD2Reader:
                 logger.exception("Error leyendo PID %s", pid)
                 sample[pid] = None
 
-        # Pausar CSV cuando el motor lleva apagado (RPM=0) más de N segundos.
-        should_write_csv = True
-        if self._engine_off_pause > 0:
-            rpm_value = sample.get("RPM")
-            now_ts = time.time()
-            if rpm_value is None or rpm_value == 0:
-                if self._engine_off_since is None:
-                    self._engine_off_since = now_ts
-                elapsed_off = now_ts - self._engine_off_since
-                if elapsed_off >= self._engine_off_pause:
-                    should_write_csv = False
-                    if not self._csv_paused:
-                        logger.info(
-                            "Motor apagado %.0fs — CSV pausado.",
-                            elapsed_off,
-                        )
-                        self._csv_paused = True
-            else:
-                if self._csv_paused:
-                    logger.info("Motor encendido — CSV reanudado.")
-                self._engine_off_since = None
-                self._csv_paused = False
-
-        if should_write_csv and self._on_readings is not None:
-            try:
-                self._on_readings(readings)
-            except Exception:
-                logger.exception("Error en callback on_readings")
+        rpm = sample.get("RPM")
+        valid = (isinstance(rpm, (int, float)) and not isinstance(rpm, bool)
+                 and math.isfinite(rpm) and rpm >= 0
+                 and any(r.pid == "RPM" and r.is_valid() for r in readings))
+        if not valid:
+            sample["RPM"] = None
+            sample["_engine_state"] = "unknown"
+        else:
+            sample["_engine_state"] = "running" if rpm > 0 else "stopped"
 
         now = time.time()
         if now - self._last_dtc_read >= self._dtc_interval:
@@ -209,7 +189,37 @@ class OBD2Reader:
         else:
             sample["dtcs"] = self._latest_data.get("dtcs", [])
 
+        self._persist(sample, readings)
         return sample
+
+    def _persist(self, sample: Dict[str, Any], readings: List[PIDReading]) -> None:
+        """Una selección común para CSV y SQLite, independiente del panel en vivo."""
+        state = sample["_engine_state"]
+        selected = []
+        if state == "running":
+            selected = readings
+        elif state == "stopped":
+            now = time.monotonic()
+            if self._last_stopped_voltage is None or now - self._last_stopped_voltage >= 60:
+                selected = [r for r in readings if r.pid == "CONTROL_MODULE_VOLTAGE"
+                            and r.is_valid() and r.value is not None]
+                if selected:
+                    self._last_stopped_voltage = now
+
+        if selected and self._on_readings is not None:
+            try:
+                self._on_readings(selected)
+            except Exception:
+                logger.exception("Error en callback on_readings")
+
+        if self._on_sample is not None:
+            # Los DTC y las transiciones siguen disponibles sin guardar el resto.
+            stored = {r.pid: sample[r.pid] for r in selected}
+            stored.update(connected=True, dtcs=sample["dtcs"], _engine_state=state)
+            try:
+                self._on_sample(stored)
+            except Exception:
+                logger.exception("Error en callback on_sample")
 
     def get_latest(self) -> Dict[str, Any]:
         with self._lock:
@@ -217,6 +227,8 @@ class OBD2Reader:
                 **self._latest_data,
                 "_last_update": self._last_update,
             }
+        if not snapshot.get("connected"):
+            snapshot["_engine_state"] = "disconnected"
         snapshot["alerts"] = evaluate(snapshot)
         return snapshot
 

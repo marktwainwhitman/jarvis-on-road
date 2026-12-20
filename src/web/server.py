@@ -6,9 +6,9 @@ import logging
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
-from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -39,11 +39,29 @@ class AutoModePayload(BaseModel):
     enabled: bool
 
 
+async def power_command(command: str) -> str:
+    path = Path("/run/jarvis-power/control.sock")
+    if not path.is_socket():
+        return "offline"
+    try:
+        async with asyncio.timeout(1):
+            reader, writer = await asyncio.open_unix_connection(str(path))
+            try:
+                writer.write((command + "\n").encode())
+                await writer.drain()
+                return (await reader.readline()).decode().strip() or "offline"
+            finally:
+                writer.close()
+    except (OSError, TimeoutError):
+        return "offline"
+
+
 def create_app(
     reader: OBD2Reader,
     led_controller: LEDController = None,
     history_store: Optional[HistoryStore] = None,
     led_scheduler: Optional[DayNightScheduler] = None,
+    on_shutdown: Optional[Callable[[], None]] = None,
 ) -> FastAPI:
     led_controller = led_controller or LEDController()
 
@@ -52,7 +70,11 @@ def create_app(
         scheduler_task = None
         if led_scheduler is not None:
             scheduler_task = asyncio.create_task(led_scheduler.run())
-        yield
+        try:
+            yield
+        finally:
+            if on_shutdown:
+                await asyncio.to_thread(on_shutdown)
         if scheduler_task is not None:
             led_scheduler.stop()
             scheduler_task.cancel()
@@ -130,6 +152,11 @@ def create_app(
             )
         return history_store
 
+    @app.get("/api/obd/trips")
+    def obd_trips(limit: int = Query(20, ge=1, le=100),
+                  before: Optional[int] = Query(None, ge=1, le=2**63 - 1)):
+        return _require_history().get_trips(limit, before)
+
     @app.get("/api/obd/history")
     async def obd_history(pid: str, hours: float = 1.0):
         """Lecturas en crudo de un PID en las últimas `hours` horas."""
@@ -197,9 +224,27 @@ def create_app(
         logger.info("Cliente WebSocket conectado.")
         try:
             while True:
-                data = reader.get_latest()
-                await websocket.send_text(json.dumps(data))
-                await asyncio.sleep(SETTINGS.read_interval)
+                state = await power_command("status")
+                await websocket.send_json({**reader.get_latest(), "power": state})
+                try:
+                    raw = await asyncio.wait_for(websocket.receive_text(), SETTINGS.read_interval)
+                except asyncio.TimeoutError:
+                    continue
+                try:
+                    msg = json.loads(raw) if len(raw) <= 256 else None
+                except ValueError:
+                    msg = None
+                result = "denied"
+                origin = websocket.headers.get("origin")
+                scheme = "https" if websocket.url.scheme == "wss" else "http"
+                if (isinstance(msg, dict) and msg.get("action") == "shutdown"
+                        and msg.get("confirm") is True
+                        and origin == f"{scheme}://{websocket.headers.get('host')}"):
+                    key = msg.get("key")
+                    if isinstance(key, str) and key.isascii() and key.isalnum() and 16 <= len(key) <= 64:
+                        result = await power_command("shutdown " + key)
+                await websocket.send_json({"type": "shutdown", "result": result})
+                await asyncio.sleep(0.5)
         except WebSocketDisconnect:
             logger.info("Cliente WebSocket desconectado.")
         except Exception:

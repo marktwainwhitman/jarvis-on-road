@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jarvis-on-road-v1';
+const CACHE_NAME = 'jarvis-on-road-v4';
 const PRECACHE_URLS = [
   '/static/index.html',
   '/static/css/main.css',
@@ -9,6 +9,7 @@ const PRECACHE_URLS = [
   '/static/js/leds.js',
   '/static/js/pwa.js',
   '/static/js/app.js',
+  '/static/js/trips.js',
   '/static/manifest.json',
   '/static/icons/icon.svg',
   '/static/icons/maskable-icon.svg',

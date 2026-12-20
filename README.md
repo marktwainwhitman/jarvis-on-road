@@ -558,3 +558,96 @@ jarvis-on-road/
 - **tests/**: reservado para pruebas automatizadas.
 - **scripts/**: scripts auxiliares (despliegue, utilidades, etc.).
 - **docs/**: reservado para documentación adicional del proyecto.
+
+## Apagado de la Raspberry y SAI AQEX Stubborn Balance Zero
+
+Instala el servicio en Raspberry Pi OS, fuera de Docker, desde la raíz del proyecto.
+Para disponer solo del apagado manual, sin la placa montada, ejecuta:
+
+```sh
+sudo sh scripts/install_power.sh manual
+sudo docker compose up -d
+sudo cat /etc/jarvis-power.key
+```
+
+En **Avisos → Alimentación → Apagar Raspberry Pi**, introduce la clave y confirma con
+el coche estacionado. Se solicita el apagado del sistema completo. El acuse de recibo
+solo confirma la solicitud. Mantén el USB conectado hasta que Linux se haya detenido.
+Con alimentación permanente, el modo AUTO podría volver a arrancar la placa.
+Usa solo una red privada de confianza y una contraseña WiFi propia. El WebSocket
+sin TLS transmite la clave sin cifrar. No publiques el puerto 8000 en Internet.
+El contenedor accede a un socket Unix de control en /run/jarvis-power. Sin el servicio
+el botón queda deshabilitado y el panel sigue funcionando.
+
+### Después de montar la placa
+
+Consulta el [manual de AQEX](https://www.aqex.eu/stubborn-balance-zero-raspberry-pi-zero-ups-hat-hybrid-supercap.html).
+Con todo desconectado, monta el conector de 40 pines, selecciona AUTO y alimenta
+solo el USB-C del SAI (5–5,2 V, mínimo 2 A, recomendado 3 A). Comprueba la capacidad
+del puerto del coche. No ejecutes qups-guard simultáneamente. Reserva GPIO BCM
+23 (USB presente), 24 (reserva suficiente) y 25 (sistema activo), pines físicos
+16, 18 y 22. Las tres señales son activas en alto. Con el USB estable, ejecuta:
+
+```sh
+sudo apt install python3-gpiozero
+sudo sh scripts/install_power.sh stubborn-zero
+sudo docker compose up -d
+sudo journalctl -u jarvis-power -n 30
+```
+
+El instalador conserva la clave. Para volver al modo manual, repite el primer
+comando de instalación en modo manual. Al actualizar el controlador, reinstálalo
+indicando el modo deseado. Reiniciar el servicio puede cambiar GPIO 25.
+
+Prueba en banco con el SAI cargado. Confirma que el panel indica USB. Retira
+la entrada USB del SAI durante dos segundos y restablécela. Con reserva suficiente
+debe seguir funcionando. Un corte de cinco segundos solicita el apagado, y sin
+USB y con reserva baja se solicita inmediatamente. Una vez solicitado, no se cancela.
+El temporizador depende del USB, no de las RPM. Comprueba el comportamiento real
+del puerto durante Start-Stop antes de usarlo en carretera.
+
+Al apagar, systemd detiene JARVIS y Docker antes del controlador, que baja GPIO 25.
+Docker concede hasta 25 s al contenedor. Verifica el tiempo real de apagado, que
+el siguiente arranque sea automático y que las últimas lecturas aparezcan en SQLite
+y CSV. El tiempo de reserva no está garantizado. El primer arranque en AUTO puede
+retrasarse mientras se carga el supercondensador.
+
+## Registro con Start-Stop
+
+El filtrado funciona sin SAI. Mantén RPM en OBD_PIDS. El panel y el WebSocket
+siguen mostrando lecturas en vivo aunque el registro ordinario esté pausado.
+
+| Estado | CSV y lecturas SQLite |
+| --- | --- |
+| RPM válidas positivas, incluso al ralentí | Registro normal |
+| RPM válidas iguales a cero | Solo CONTROL_MODULE_VOLTAGE válido, como máximo una vez por minuto |
+| RPM ausentes, erróneas o no configuradas | Pausa hasta recuperar una lectura válida |
+| OBD desconectado | Sin lecturas |
+
+La pausa es inmediata. OBD_ENGINE_OFF_PAUSE deja de utilizarse. Los DTC nuevos
+y el primer estado conocido del motor y sus cambios se registran en SQLite.
+Consulta los estados en /api/obd/events?type=engine. Las paradas de Start-Stop
+no ordenan el apagado ni marcan el fin de un viaje. Los datos anteriores se conservan.
+
+## Trayectos
+
+La pestaña Trayectos consulta GET /api/obd/trips cada 10 segundos mientras
+está visible. La API admite limit (1–100) y before (id exclusivo para paginar).
+Los resúmenes SQLite se conservan aunque caduquen las lecturas en bruto.
+Se generan desde la instalación, sin reconstruir datos antiguos.
+
+En Linux se usa /proc/sys/kernel/random/boot_id para agrupar las sesiones.
+El primer dato válido de RPM positivas inicia un trayecto. Reiniciar Docker
+o volver a arrancar el motor sin reiniciar la Raspberry conserva el mismo
+trayecto. Sin identificador de arranque se usa una sesión por proceso.
+Un apagado normal cierra el resumen. Si se corta la corriente, en el próximo
+arranque se marca como recuperado el último resumen confirmado en SQLite.
+Se pueden perder muestras pendientes o un viaje que aún no se había guardado.
+
+La fecha usa el reloj del sistema, mostrado en horario de Madrid. La duración
+usa el reloj monotónico y se congela al detectar la parada. Si el motor vuelve
+a arrancar se incluye el tiempo de la parada intermedia. La distancia en km
+integra pares de velocidades OBD consecutivas (regla del trapecio) con hasta
+10 segundos de separación, sin cruzar pérdidas de señal, paradas ni reinicios.
+La media usa solo ese tiempo medido. El ralentí suma intervalos con velocidad
+cero en ambos extremos y motor en marcha. Sin datos suficientes aparece un guion.

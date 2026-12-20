@@ -22,6 +22,21 @@ CREATE TABLE IF NOT EXISTS hourly_stats (
     PRIMARY KEY (pid, hour_ts)
 );
 
+CREATE TABLE IF NOT EXISTS trips (
+    id INTEGER PRIMARY KEY,
+    boot TEXT NOT NULL UNIQUE,
+    started INTEGER NOT NULL,
+    start_tick REAL NOT NULL,
+    duration REAL NOT NULL,
+    distance REAL NOT NULL,
+    measured REAL NOT NULL,
+    idle REAL NOT NULL,
+    max_speed REAL,
+    max_rpm REAL,
+    max_coolant REAL,
+    status TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts INTEGER NOT NULL,

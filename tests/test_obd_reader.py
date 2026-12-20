@@ -1,11 +1,18 @@
 """Tests para la reconexión automática del lector OBD-II."""
 
+import csv
+import sqlite3
 import threading
+from unittest.mock import patch
+
+import pytest
 import time
 
 import src.obd2.reader as reader_module
 from src.obd2.connector import PIDReading
 from src.obd2.reader import OBD2Reader
+from src.obd2.csv_logger import CSVLogger
+from src.storage.history import HistoryStore
 
 
 class FakeConnection:
@@ -264,86 +271,74 @@ def test_read_sample_calls_on_readings_callback():
 
 
 # ---------------------------------------------------------------------------
-# Tests de pausa CSV con motor apagado (RPM=0)
-# ---------------------------------------------------------------------------
+
+# Almacenamiento común a CSV y SQLite, con el panel en vivo independiente.
 
 
-def test_csv_pause_when_engine_off_for_long():
-    """El CSV se pausa cuando RPM=0 durante más de engine_off_pause."""
-    fake_conn = FakeConnection(connected=True, rpm=0.0)
-    captured = []
+@pytest.mark.parametrize("rpm", [None, -1, float("nan"), float("inf"), False, "0"])
+def test_invalid_rpm_pauses_without_reporting_stop(rpm):
+    csv_rows, samples = [], []
+    reader = OBD2Reader(FakeConnection(rpm=rpm), samples.append, csv_rows.append)
+    reader._pids = ["RPM", "SPEED", "CONTROL_MODULE_VOLTAGE"]
+    live = reader._read_sample_locked()
+    assert live["_engine_state"] == "unknown"
+    assert live["SPEED"] == 42
+    assert csv_rows == []
+    assert not set(reader._pids).intersection(samples[0])
 
-    reader = _patch_reader(
-        OBD2Reader(connection=fake_conn, on_readings=captured.append)
-    )
+
+def test_invalid_status_even_if_adapter_returns_zero():
+    conn = FakeConnection()
+    conn.query_pid = lambda pid: PIDReading(pid, 0, None, "COMMUNICATION_ERROR", None, None)
+    reader = OBD2Reader(conn)
+    reader._pids = ["RPM"]
+    assert reader._read_sample_locked()["_engine_state"] == "unknown"
+
+
+def test_start_stop_persisted_files(tmp_path):
+    db = tmp_path / "test.db"
+    history = HistoryStore(str(db), flush_interval=1000)
+    conn = FakeConnection()
+    conn.get_dtcs = lambda: [("P0123", "Test")]
+    logger = CSVLogger(tmp_path)
+    reader = OBD2Reader(conn, history.record, logger.write)
+    voltage = "CONTROL_MODULE_VOLTAGE"
+    reader._pids = ["RPM", "SPEED", "COOLANT_TEMP", voltage]
+    reader._dtc_interval = 0
+    history.start()
+    try:
+        # Contacto, arranque, señal perdida, recuperación, Start-Stop y rearranque.
+        for second, rpm in [(0, 0), (1, 0), (2, 850), (3, None), (4, 900),
+                            (5, 0), (59, 0), (60, 0), (61, 0), (62, 800)]:
+            conn._rpm = rpm
+            with patch.object(reader_module, "time", wraps=time) as clock:
+                clock.monotonic.return_value = second
+                sample = reader._read_sample_locked()
+            assert sample["RPM"] == rpm
+            assert sample["COOLANT_TEMP"] == 42
+    finally:
+        history.stop()
+        logger.close()
+
+    with sqlite3.connect(db) as sql:
+        rows = sql.execute("SELECT pid, value FROM readings ORDER BY id").fetchall()
+        events = sql.execute("SELECT code FROM events WHERE type='engine' ORDER BY id").fetchall()
+        assert sql.execute("SELECT count(*) FROM events WHERE type='dtc'").fetchone() == (1,)
+    sql.close()
+    assert events == [("stopped",), ("running",), ("stopped",), ("running",)]
+    csv_rows = []
+    for path in sorted(tmp_path.glob("*.csv")):
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            csv_rows.extend((row["pid"], float(row["value"])) for row in csv.DictReader(stream))
+    assert csv_rows == rows
+    assert [value for pid, value in rows if pid == "RPM"] == [850, 900, 800]
+    assert [pid for pid, _ in rows] == [voltage] + reader._pids * 2 + [voltage] + reader._pids
+
+
+def test_stopped_without_voltage_keeps_only_events():
+    csv_rows, samples = [], []
+    reader = OBD2Reader(FakeConnection(rpm=0), samples.append, csv_rows.append)
     reader._pids = ["RPM", "SPEED"]
-    reader._dtc_interval = 1000.0
-    reader._last_dtc_read = time.time()
-    reader._engine_off_pause = 5.0
-    # Simular que RPM=0 lleva 10 segundos
-    reader._engine_off_since = time.time() - 10.0
-
     reader._read_sample_locked()
-
-    assert captured == [], "No debe escribir CSV con motor apagado > pause"
-    assert reader._csv_paused is True
-
-
-def test_csv_not_paused_when_engine_off_briefly():
-    """El CSV sigue activo si RPM=0 lleva poco tiempo."""
-    fake_conn = FakeConnection(connected=True, rpm=0.0)
-    captured = []
-
-    reader = _patch_reader(
-        OBD2Reader(connection=fake_conn, on_readings=captured.append)
-    )
-    reader._pids = ["RPM", "SPEED"]
-    reader._dtc_interval = 1000.0
-    reader._last_dtc_read = time.time()
-    reader._engine_off_pause = 30.0
-    reader._engine_off_since = time.time() - 5.0  # solo 5s apagado
-
-    reader._read_sample_locked()
-
-    assert len(captured) == 1, "Debe escribir CSV si no ha pasado el umbral"
-    assert reader._csv_paused is False
-
-
-def test_csv_resumes_when_engine_starts():
-    """El CSV se reanuda cuando RPM vuelve a ser > 0."""
-    fake_conn = FakeConnection(connected=True, rpm=850.0)
-    captured = []
-
-    reader = _patch_reader(
-        OBD2Reader(connection=fake_conn, on_readings=captured.append)
-    )
-    reader._pids = ["RPM", "SPEED"]
-    reader._dtc_interval = 1000.0
-    reader._last_dtc_read = time.time()
-    reader._engine_off_pause = 5.0
-    reader._engine_off_since = time.time() - 100.0
-    reader._csv_paused = True
-
-    reader._read_sample_locked()
-
-    assert len(captured) == 1, "Debe reanudar CSV al encender motor"
-    assert reader._csv_paused is False
-    assert reader._engine_off_since is None
-
-
-def test_csv_writes_normally_when_pause_disabled():
-    """Con engine_off_pause=0 el CSV graba siempre."""
-    fake_conn = FakeConnection(connected=True, rpm=0.0)
-    captured = []
-
-    reader = _patch_reader(
-        OBD2Reader(connection=fake_conn, on_readings=captured.append)
-    )
-    reader._pids = ["RPM", "SPEED"]
-    reader._dtc_interval = 1000.0
-    reader._last_dtc_read = time.time()
-    reader._engine_off_pause = 0
-
-    reader._read_sample_locked()
-
-    assert len(captured) == 1, "Debe escribir CSV si la pausa está desactivada"
+    assert csv_rows == []
+    assert samples == [{"connected": True, "dtcs": [], "_engine_state": "stopped"}]

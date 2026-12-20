@@ -1,0 +1,15 @@
+[Unit]
+Description=Jarvis host power controller
+Before=jarvis.service docker.service
+
+[Service]
+RuntimeDirectory=jarvis-power
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+EnvironmentFile=-/etc/default/jarvis-power
+ExecStart=/usr/bin/python3 -I /usr/local/lib/jarvis_power.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
