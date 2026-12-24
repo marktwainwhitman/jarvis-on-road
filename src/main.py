@@ -109,7 +109,8 @@ def main() -> None:
                 logger.exception("Error cerrando CSV logger")
         logger.info("Sistema detenido.")
 
-    app = create_app(reader, led_controller, history_store, led_scheduler, on_shutdown=close_storage)
+    app = create_app(reader, led_controller, history_store, led_scheduler, on_shutdown=close_storage,
+                     csv_logger=csv_logger)
 
     logger.info(
         "Servidor web disponible en http://%s:%s", SETTINGS.host, SETTINGS.port

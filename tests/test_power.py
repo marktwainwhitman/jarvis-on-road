@@ -7,7 +7,7 @@ from scripts.jarvis_power import Power
 def test_usb_recovery_and_timeout():
     async def scenario():
         shutdown = AsyncMock()
-        power = Power(b"secret", shutdown)
+        power = Power(shutdown)
         power.sample(True, False, 0)
         power.sample(False, True, 1)
         power.sample(True, True, 5)
@@ -26,7 +26,7 @@ def test_usb_recovery_and_timeout():
 def test_low_reserve():
     async def scenario():
         shutdown = AsyncMock()
-        power = Power(b"secret", shutdown)
+        power = Power(shutdown)
         power.sample(False, False, 0)
         await asyncio.sleep(0)
         shutdown.assert_awaited_once()
@@ -36,10 +36,10 @@ def test_low_reserve():
 def test_manual():
     async def scenario():
         shutdown = AsyncMock()
-        power = Power(b"secret", shutdown)
+        power = Power(shutdown)
         assert power.command(b"shutdown bad") == "denied"
         assert not power.pending
-        assert power.command(b"shutdown secret") == "accepted"
+        assert power.command(b"shutdown") == "accepted"
         await asyncio.sleep(0)
         shutdown.assert_awaited_once()
     asyncio.run(scenario())

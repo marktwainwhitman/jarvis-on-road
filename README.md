@@ -483,18 +483,12 @@ Además de la última lectura en vivo, Jarvis On Road guarda un histórico en
 una base de datos SQLite (`src/storage/`), pensado para funcionar bien en la
 tarjeta SD de la Raspberry Pi:
 
-- **Lecturas en crudo** (`readings`, un valor por PID y ciclo de lectura):
-  se conservan solo `JARVIS_DB_RETENTION_DAYS` días (30 por defecto). Con la
-  configuración por defecto (6 PIDs, 1 lectura/segundo) esto son varios GB al
-  mes, así que no conviene guardarlas para siempre.
-- **Estadísticas horarias** (`hourly_stats`: mín/máx/media por PID y hora):
-  se agregan automáticamente cada hora a partir de las lecturas en crudo y
-  **se conservan indefinidamente** (ocupan muy poco espacio: unas decenas de
-  miles de filas al año). Son la fuente pensada para tendencias a medio/largo
-  plazo y análisis preventivo.
-- **Eventos** (`events`): solo se registra cuando una alerta empieza/termina
-  o aparece un código DTC nuevo, para no duplicar una fila por cada ciclo de
-  lectura mientras la alerta esté activa.
+- Lecturas con frecuencia por sensor, hasta 30 días por defecto o unos cuatro
+  millones de registros. La limpieza se ejecuta al arrancar y al cambiar de hora.
+- Resúmenes horarios durante 90 días como mínimo. Después se compactan
+  por mes con mínimos, máximos, suma ponderada y número de muestras.
+- Hasta 250.000 eventos individuales. Los anteriores pasan a recuentos por
+  mes, tipo, sensor, nivel y código. Los resúmenes de viaje se conservan.
 
 Las escrituras se bufferizan en memoria y se vuelcan a SQLite en lotes desde
 un hilo de fondo (por defecto cada 5s), para no bloquear el hilo lector de
@@ -567,15 +561,14 @@ Para disponer solo del apagado manual, sin la placa montada, ejecuta:
 ```sh
 sudo sh scripts/install_power.sh manual
 sudo docker compose up -d
-sudo cat /etc/jarvis-power.key
 ```
 
-En **Avisos → Alimentación → Apagar Raspberry Pi**, introduce la clave y confirma con
+En **Avisos → Alimentación → Apagar Raspberry Pi**, confirma con
 el coche estacionado. Se solicita el apagado del sistema completo. El acuse de recibo
 solo confirma la solicitud. Mantén el USB conectado hasta que Linux se haya detenido.
 Con alimentación permanente, el modo AUTO podría volver a arrancar la placa.
-Usa solo una red privada de confianza y una contraseña WiFi propia. El WebSocket
-sin TLS transmite la clave sin cifrar. No publiques el puerto 8000 en Internet.
+Usa solo una red privada de confianza y una contraseña WiFi propia. Los botones de apagado y borrado
+no requieren contraseña. Cualquier cliente con acceso a la app puede usarlos. No publiques el puerto 8000 en Internet.
 El contenedor accede a un socket Unix de control en /run/jarvis-power. Sin el servicio
 el botón queda deshabilitado y el panel sigue funcionando.
 
@@ -595,7 +588,7 @@ sudo docker compose up -d
 sudo journalctl -u jarvis-power -n 30
 ```
 
-El instalador conserva la clave. Para volver al modo manual, repite el primer
+Para volver al modo manual, repite el primer
 comando de instalación en modo manual. Al actualizar el controlador, reinstálalo
 indicando el modo deseado. Reiniciar el servicio puede cambiar GPIO 25.
 
@@ -651,3 +644,137 @@ integra pares de velocidades OBD consecutivas (regla del trapecio) con hasta
 10 segundos de separación, sin cruzar pérdidas de señal, paradas ni reinicios.
 La media usa solo ese tiempo medido. El ralentí suma intervalos con velocidad
 cero en ambos extremos y motor en marcha. Sin datos suficientes aparece un guion.
+
+## Informe de Car Scanner y contadores de uso
+
+En Trayectos, despliega Informe de Car Scanner. Es una captura histórica,
+independiente del historial de JARVIS. Para actualizar desde una exportación
+de texto en español con el mismo formato, ejecuta desde la raíz del proyecto
+`python scripts/import_scanner.py "ruta/datos OBD.txt"`. Publica solo el JSON
+generado, nunca la exportación original. El JSON contiene métricas, recuentos
+y referencias de módulos visibles para todos los usuarios de la red local.
+
+Con motor en marcha se intenta el servicio de lectura 09 17 cada 15 s
+(5 minutos tras un fallo), y al detectar la parada si había datos. El panel
+muestra el último acumulado con su hora. Comprueba en el Kia que el incremento
+de km y litros coincide con otra captura de Car Scanner antes de confiar en
+la interpretación experimental. No equivale al PID 01 A6 ni al caudal instantáneo.
+Referencia de formato: https://github.com/Anush-aj/obfcm
+
+Se conservan los cálculos por velocidad. Se muestran diferencias ECU adicionales
+solo con lectura inicial en los primeros 15 s, otra a 20 s o menos del final,
+avance de contadores y sin saltos incompatibles con el tiempo transcurrido.
+Resolución de 0,1 km y 0,01 L. La media del trayecto se muestra a partir de
+1 km con combustible positivo. Los viajes anteriores no se recalculan.
+
+## Perfil de almacenamiento de 64 GB
+
+Los periodos mínimos de CSV y SQLite se definen en src/obd2/sampling.py.
+El panel, las alertas y el cálculo de trayectos siguen usando cada lectura.
+La primera muestra válida y los cambios de nivel de alerta se guardan al detectarse.
+Los periodos reales dependen de la velocidad del adaptador.
+
+| Segundos | Sensores |
+| --- | --- |
+| 5 | Voltaje de la centralita, refrigerante y corrección de combustible a corto plazo |
+| 10 | RPM, velocidad, carga, MAF, presión de admisión y de combustible, sonda anterior y mezcla solicitada |
+| 15 | Corrección a largo plazo, temperaturas de admisión y catalizador, sonda posterior, avance y error EGR |
+| 30 | Mariposa, posiciones del acelerador, actuador, carga absoluta y purga EVAP |
+| 60 | Tiempo de motor y estado, más cualquier PID nuevo sin configurar |
+| 300 | Presión barométrica y temperatura exterior |
+
+OBFCM se consulta cada 15 s y al detenerse. Se actualiza el resumen del trayecto
+sin crear una serie de kilómetros ni litros por segundo. Los DTC se consultan
+cada 30 s por defecto y se registran al aparecer. Con motor parado solo se
+muestrea el voltaje cada minuto, además de eventos y cierre de contadores.
+
+CSV conserva el día UTC actual y los seis anteriores. Se limita la escritura
+a unos 32 MiB diarios, se comprueba el límite por lote. En la rotación se
+descartan archivos antiguos que superen un presupuesto de 256 MiB. Solo se
+gestionan archivos diarios con la cabecera de JARVIS en OBD_CSV_DIR. Docker
+rota los registros del contenedor en tres archivos de 10 MB. Los límites
+no cubren otros servicios de la Raspberry. SQLite reutiliza el espacio borrado
+sin reducir necesariamente el tamaño visible del archivo.
+
+En Trayectos, Borrar historial exige escribir BORRAR. Vacía también los resúmenes
+de tendencias y archivos históricos, los lotes pendientes y los CSV diarios de JARVIS. No altera los DTC
+del coche, el informe importado ni la configuración. El registro se reactiva
+en la siguiente muestra válida. Guarda antes cualquier exportación que quieras
+conservar. Para actualizar el apagado sin PIN reinstala scripts/install_power.sh
+con el modo que corresponda a tu hardware y recrea el contenedor.
+
+## Tendencias por kilometraje
+
+En Trayectos → Tendencias por kilometraje se consultan los acumulados de
+cada sensor numérico. Los tramos de 1.000 km empiezan a cero al activar esta
+función. No representan el odómetro del cuadro. Se usa la misma distancia
+estimada por velocidad que en los viajes. Cada intervalo de hasta 10 s con
+motor en marcha requiere dos valores válidos del sensor y de velocidad.
+La media de los extremos del sensor se multiplica por los kilómetros del
+intervalo. El resultado acumulado se divide por los kilómetros válidos de ese
+sensor. Un intervalo que cruza un límite se reparte entre ambos tramos.
+Se conservan los extremos y se pondera el ralentí aparte por segundos.
+Los tramos sobreviven a los reinicios y no caducan automáticamente.
+
+Las filas históricas anteriores a esta función no contienen esa cobertura
+por sensor. Se incluyen en los resúmenes por fecha, sin asignarles kilómetros.
+Antes de retirar las filas detalladas se consolidan horas completas en la misma
+transacción. Las medias mensuales se ponderan por recuento de muestras. Los CSV
+son copias temporales que siguen rotando. Borrar historial incluye los archivos
+de estadísticas y reinicia el kilometraje medido por la aplicación.
+
+Consultas: GET /api/obd/trends?pid=COOLANT_TEMP y GET /api/obd/events/archive.
+
+### Franjas de velocidad y espacio libre
+
+En Trayectos → Tendencias por kilometraje elige sensor y velocidad. El ralentí
+se mide por tiempo. Para el movimiento se usan cortes en 30, 50, 80, 100 y
+120 km/h, incluyendo el límite inferior. Se interpola la velocidad y el valor
+del sensor entre muestras válidas, repartiendo la distancia al cruzar cada
+frontera. Las lecturas antiguas sin desglose se mantienen en el total general.
+
+Avisos muestra capacidad y espacio disponible del sistema de archivos que contiene
+SQLite, incluyendo el uso de otras aplicaciones. GET /api/storage y el WebSocket
+comparten una medición cada minuto mientras hay clientes. El aviso en cabecera
+aparece al quedar un 20 % libre o menos y pasa a crítico al 10 %. Con HTTPS,
+service worker y permiso del navegador se puede activar la notificación de sistema
+mientras la aplicación recibe datos. No hay envío remoto con la aplicación cerrada.
+
+## Salud del motor
+
+La pestaña Salud señala cambios persistentes con un punto ámbar y muestra
+las últimas 12 mediciones válidas por indicador. GET /api/obd/engine-health?band=1
+admite idle o 0–5, con los mismos cortes de velocidad que las tendencias.
+Se actualiza cada 30 segundos en pantalla y cada cinco minutos con otra pestaña
+activa. No es un diagnóstico ni una estimación de la vida restante de componentes.
+
+Se guardan acumuladores en trips.engine_health, junto con el resumen de viaje.
+No se duplican las lecturas en bruto. Los datos antiguos de kilometraje sirven
+de contexto y no se mezclan con las nuevas mediciones en caliente. Los viajes
+con contadores ECU válidos permiten consultar también el consumo anterior.
+El borrado del historial reinicia el aprendizaje.
+
+- Voltaje mínimo de ECU en los primeros 15 s del primer arranque observado.
+  Requiere RUN_TIME de 0–15 s o una lectura previa con RPM cero en los últimos
+  10 s. Se compara por separado según haya o no tensión previa. El arranque de
+  la Raspberry y el ciclo OBD pueden impedir observar el mínimo eléctrico real.
+- Calentamiento desde menos de 60 °C hasta la primera lectura de 80 °C, umbral
+  de seguimiento. Compara temperaturas iniciales agrupadas de 10 en 10 °C.
+  Se excluyen arranques tardíos y discontinuidades de temperatura de más de 30 s.
+- Ralentí en caliente: desviación típica de al menos 20 mediciones de RPM,
+  después de 5 s con velocidad cero. Se excluyen las paradas Start-Stop.
+- Mezcla, catalizador y sondas: media y desviación típica con al menos 20
+  muestras por viaje y franja a partir de 80 °C de refrigerante. Para la
+  sonda anterior se usa corriente en mA y para la posterior tensión en V.
+- Consumo experimental: diferencias del contador 09 17 en viajes de al menos
+  5 km, con lectura final a menos de 21 s del final, distancia dentro del 20 %
+  de la estimada y agrupación de velocidad media en bandas de 20 km/h.
+
+De los 500 últimos viajes se comparan los 3 más recientes válidos con los
+8–30 anteriores comparables. Los viajes en curso se indican como provisionales.
+La desviación debe alcanzar el mayor de dos umbrales: 3 × 1,4826 × la desviación
+absoluta mediana de la referencia y el mínimo definido en src/storage/engine.py.
+Estos mínimos son heurísticos y no especificaciones de Kia: caída de 0,5 V,
+aumentos de 90 s, 25 rpm de dispersión o 1 L/100 km, o cambios en cualquier
+sentido de 4 puntos de corrección, 80 °C del catalizador, 0,3 mA o 0,15 V.
+Temperatura exterior, carga y recorrido pueden explicar cambios sin avería.

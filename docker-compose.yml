@@ -3,6 +3,11 @@ services:
     build: .
     container_name: jarvis-on-road
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     # network_mode: host hace que el contenedor comparta la pila TCP del host;
     # no es necesario (ni efectivo) publicar puertos.
     stop_grace_period: 25s

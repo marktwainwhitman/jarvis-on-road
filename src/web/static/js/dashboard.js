@@ -174,6 +174,18 @@ function renderDtcs(dtcs) {
 export function render(data) {
   const connected = data.connected === true;
 
+  const totals = document.getElementById('ecu-totals');
+  if (totals) {
+    const ecu = data._obfcm;
+    totals.hidden = !ecu;
+    if (ecu) {
+      const fmt = n => n.toLocaleString('es-ES', { maximumFractionDigits: 2 });
+      totals.textContent = 'ECU · 09 17 (experimental) · ' +
+        new Date(ecu.ts * 1000).toLocaleTimeString('es-ES') + ' · ' +
+        fmt(ecu.km) + ' km · ' + fmt(ecu.litres) + ' L · ' +
+        fmt(100 * ecu.litres / ecu.km) + ' L/100 km acumulados';
+    }
+  }
   const engine = document.getElementById('engine-state');
   const labels = {
     running: 'Motor en marcha · Registro activo',

@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS readings (
     pid TEXT NOT NULL,
     value REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_readings_ts ON readings(ts);
 CREATE INDEX IF NOT EXISTS idx_readings_pid_ts ON readings(pid, ts);
 
 CREATE TABLE IF NOT EXISTS hourly_stats (
@@ -20,6 +21,24 @@ CREATE TABLE IF NOT EXISTS hourly_stats (
     avg_value REAL NOT NULL,
     sample_count INTEGER NOT NULL,
     PRIMARY KEY (pid, hour_ts)
+);
+
+CREATE INDEX IF NOT EXISTS idx_stats_hour ON hourly_stats(hour_ts);
+
+CREATE TABLE IF NOT EXISTS mileage (
+    block INTEGER PRIMARY KEY,
+    km REAL NOT NULL,
+    metrics TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS monthly_stats (
+    month TEXT NOT NULL,
+    pid TEXT NOT NULL,
+    low REAL, high REAL, total REAL, samples INTEGER,
+    PRIMARY KEY(month,pid)
+);
+CREATE TABLE IF NOT EXISTS event_counts (
+    month TEXT, type TEXT, pid TEXT, level TEXT, code TEXT, occurrences INTEGER,
+    PRIMARY KEY(month,type,pid,level,code)
 );
 
 CREATE TABLE IF NOT EXISTS trips (
@@ -69,4 +88,10 @@ def connect(db_path: str) -> sqlite3.Connection:
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(trips)")}
+    if "engine_health" not in columns:
+        conn.execute("ALTER TABLE trips ADD COLUMN engine_health TEXT")
+    for name in ("ecu_start_km", "ecu_end_km", "ecu_start_l", "ecu_end_l", "ecu_tick"):
+        if name not in columns:
+            conn.execute(f"ALTER TABLE trips ADD COLUMN {name} REAL")
     conn.commit()

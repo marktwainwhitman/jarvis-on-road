@@ -331,8 +331,8 @@ def test_start_stop_persisted_files(tmp_path):
         with path.open(encoding="utf-8-sig", newline="") as stream:
             csv_rows.extend((row["pid"], float(row["value"])) for row in csv.DictReader(stream))
     assert csv_rows == rows
-    assert [value for pid, value in rows if pid == "RPM"] == [850, 900, 800]
-    assert [pid for pid, _ in rows] == [voltage] + reader._pids * 2 + [voltage] + reader._pids
+    assert [value for pid, value in rows if pid == "RPM"] == [850, 800]
+    assert [pid for pid, _ in rows] == [voltage] + reader._pids + [voltage] + reader._pids
 
 
 def test_stopped_without_voltage_keeps_only_events():

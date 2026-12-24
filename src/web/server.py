@@ -19,6 +19,7 @@ from src.leds.scheduler import DayNightScheduler
 from src.obd2.alerts import THRESHOLDS, evaluate
 from src.obd2.reader import OBD2Reader
 from src.storage.history import HistoryStore
+from src.storage.space import SpaceMonitor
 
 logger = logging.getLogger(__name__)
 
@@ -62,8 +63,10 @@ def create_app(
     history_store: Optional[HistoryStore] = None,
     led_scheduler: Optional[DayNightScheduler] = None,
     on_shutdown: Optional[Callable[[], None]] = None,
+    csv_logger=None,
 ) -> FastAPI:
     led_controller = led_controller or LEDController()
+    space = SpaceMonitor(SETTINGS.db_path)
 
     @asynccontextmanager
     async def _lifespan(app: FastAPI):
@@ -105,6 +108,10 @@ def create_app(
     @app.get("/sw.js")
     async def service_worker():
         return FileResponse(STATIC_DIR / "sw.js", media_type="application/javascript")
+
+    @app.get("/api/storage")
+    async def storage_status():
+        return space.status()
 
     @app.get("/api/health")
     async def health():
@@ -152,6 +159,14 @@ def create_app(
             )
         return history_store
 
+    @app.get("/api/obd/engine-health")
+    def engine_health(band: str = Query("1", pattern="^(idle|[0-5])$")):
+        return _require_history().engine_report(band)
+
+    @app.get("/api/obd/trends")
+    def obd_trends(pid: str = Query(..., min_length=1, max_length=80)):
+        return _require_history().get_trends(pid)
+
     @app.get("/api/obd/trips")
     def obd_trips(limit: int = Query(20, ge=1, le=100),
                   before: Optional[int] = Query(None, ge=1, le=2**63 - 1)):
@@ -174,6 +189,10 @@ def create_app(
         store = _require_history()
         since = time.time() - days * 86400
         return store.get_hourly_stats(pid, since)
+
+    @app.get("/api/obd/events/archive")
+    def archived_events():
+        return _require_history().archived_events()
 
     @app.get("/api/obd/events")
     async def obd_events(days: float = 7.0, type: str | None = None):
@@ -225,7 +244,7 @@ def create_app(
         try:
             while True:
                 state = await power_command("status")
-                await websocket.send_json({**reader.get_latest(), "power": state})
+                await websocket.send_json({**reader.get_latest(), "power": state, "_storage": space.status()})
                 try:
                     raw = await asyncio.wait_for(websocket.receive_text(), SETTINGS.read_interval)
                 except asyncio.TimeoutError:
@@ -237,13 +256,20 @@ def create_app(
                 result = "denied"
                 origin = websocket.headers.get("origin")
                 scheme = "https" if websocket.url.scheme == "wss" else "http"
-                if (isinstance(msg, dict) and msg.get("action") == "shutdown"
+                action = "clear_history" if isinstance(msg, dict) and msg.get("action") == "clear_history" else "shutdown"
+                if (isinstance(msg, dict) and msg.get("action") == action
                         and msg.get("confirm") is True
                         and origin == f"{scheme}://{websocket.headers.get('host')}"):
-                    key = msg.get("key")
-                    if isinstance(key, str) and key.isascii() and key.isalnum() and 16 <= len(key) <= 64:
-                        result = await power_command("shutdown " + key)
-                await websocket.send_json({"type": "shutdown", "result": result})
+                    if action == "shutdown":
+                        result = await power_command("shutdown")
+                    elif msg.get("confirmation") == "BORRAR" and history_store is not None:
+                        try:
+                            await asyncio.to_thread(reader.clear_history, history_store, csv_logger)
+                            result = "cleared"
+                        except Exception:
+                            logger.exception("Borrado de historial incompleto")
+                            result = "error"
+                await websocket.send_json({"type": action, "result": result})
                 await asyncio.sleep(0.5)
         except WebSocketDisconnect:
             logger.info("Cliente WebSocket desconectado.")

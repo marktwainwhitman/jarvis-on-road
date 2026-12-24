@@ -18,7 +18,7 @@ Columnas:
 import csv
 import logging
 import threading
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional
 
@@ -45,10 +45,43 @@ class CSVLogger:
         self._directory = Path(directory)
         self._directory.mkdir(parents=True, exist_ok=True)
         self._pids = pids
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._current_path: Optional[Path] = None
         self._current_file: Optional[object] = None
         self._current_writer: Optional[csv.DictWriter] = None
+
+        self._prune(datetime.now(timezone.utc).date())
+
+    def _managed_files(self):
+        for path in self._directory.glob("????-??-??.csv"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                day = date.fromisoformat(path.stem)
+                with path.open("rb") as f:
+                    header = f.readline(512).decode("utf-8-sig").strip()
+            except (ValueError, OSError):
+                continue
+            if header == ",".join(FIELDNAMES):
+                yield day, path
+
+    def _prune(self, today):
+        remaining = 256 * 1024**2
+        for day, path in sorted(self._managed_files(), reverse=True):
+            size = path.stat().st_size
+            if day < today - timedelta(days=6) or (size > remaining and day != today):
+                try:
+                    path.unlink()
+                except OSError:
+                    logger.exception("No se pudo rotar %s", path)
+            else:
+                remaining -= size
+
+    def clear(self):
+        with self._lock:
+            self.close()
+            for _, path in self._managed_files():
+                path.unlink()
 
     def write(self, readings: List[PIDReading]) -> None:
         """Escribe una lista de lecturas en el CSV del día actual."""
@@ -61,9 +94,13 @@ class CSVLogger:
         with self._lock:
             if self._current_path != path:
                 self._rotate(path)
+                self._prune(now.date())
+            if self._current_file.tell() >= 32 * 1024**2:
+                return
 
             for reading in readings:
                 self._write_row(reading, now)
+            self._current_file.flush()
 
     def close(self) -> None:
         """Cierra el archivo CSV abierto, si lo hay."""
@@ -117,7 +154,6 @@ class CSVLogger:
                 "raw_value": reading.raw_value or "",
             }
         )
-        self._current_file.flush()
 
     def __enter__(self):
         return self

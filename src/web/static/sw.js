@@ -1,6 +1,7 @@
-const CACHE_NAME = 'jarvis-on-road-v4';
+const CACHE_NAME = 'jarvis-on-road-v9';
 const PRECACHE_URLS = [
   '/static/index.html',
+  '/static/scanner.json',
   '/static/css/main.css',
   '/static/js/config.js',
   '/static/js/api.js',
@@ -10,6 +11,8 @@ const PRECACHE_URLS = [
   '/static/js/pwa.js',
   '/static/js/app.js',
   '/static/js/trips.js',
+  '/static/js/health.js',
+  '/static/js/space.js',
   '/static/manifest.json',
   '/static/icons/icon.svg',
   '/static/icons/maskable-icon.svg',
@@ -47,6 +50,11 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
+
+  if (url.pathname === '/static/scanner.json') {
+    event.respondWith(fetch(request).catch(() => caches.match(request)));
+    return;
+  }
 
   if (url.pathname.startsWith('/api/') || url.pathname === '/ws') {
     return;

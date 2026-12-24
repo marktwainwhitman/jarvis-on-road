@@ -25,6 +25,7 @@
         <span id="connection-text" class="subtitle" style="margin:0;">Conectando…</span>
       </div>
     </div>
+    <aside id="space-alert" role="alert" hidden></aside>
   </header>
 
   <main>
@@ -45,6 +46,7 @@
       </div>
 
       <div id="engine-state" class="empty-state" role="status">Esperando señal del motor…</div>
+      <div id="ecu-totals" class="panel trip" hidden></div>
       <div id="obd-grid" class="card-grid"></div>
 
       <div id="last-update" class="empty-state">Esperando datos…</div>
@@ -74,7 +76,38 @@
       </div>
     </section>
 
+    <section id="tab-health" class="tab" aria-label="Salud del motor">
+      <div class="panel">
+        <h2>Salud del motor</h2>
+        <p id="engine-summary" role="status">Consultando historial…</p>
+        <p class="trip-note">Comparamos la mediana de 3 viajes recientes con 8–30 anteriores. Un cambio sostenido merece revisión, pero por sí solo no confirma una avería.</p>
+        <ul id="engine-notices"></ul>
+      </div>
+      <div id="engine-general"></div>
+      <div class="panel">
+        <h2>Mezcla y escape</h2>
+        <label>Velocidad <select id="engine-band">
+          <option value="idle">Ralentí</option>
+          <option value="0">Más de 0 y menos de 30 km/h</option>
+          <option value="1" selected>30–49 km/h</option>
+          <option value="2">50–79 km/h</option>
+          <option value="3">80–99 km/h</option>
+          <option value="4">100–119 km/h</option>
+          <option value="5">Desde 120 km/h</option>
+        </select></label>
+        <p class="trip-note">Solo viajes con al menos 20 lecturas en esta franja y refrigerante a 80 °C o más. El archivo por kilómetros incluye también el motor frío.</p>
+      </div>
+      <div id="engine-exhaust"></div>
+    </section>
     <section id="tab-alerts" class="tab" aria-label="Alertas y diagnóstico">
+      <div class="panel">
+        <h2>Almacenamiento de la Raspberry</h2>
+        <p id="space-text">Consultando espacio…</p>
+        <meter id="space-meter" min="0" max="100" low="10" high="20" optimum="100" hidden aria-label="Porcentaje libre"></meter>
+        <p class="trip-note">Aviso al 20 % libre y crítico al 10 %.</p>
+        <button id="space-enable" type="button" hidden>Activar notificaciones</button>
+        <p id="space-note" class="trip-note"></p>
+      </div>
       <div class="panel">
         <h2>Alimentación</h2>
         <p id="power-state" role="status">Conectando…</p>
@@ -84,10 +117,6 @@
           <form id="power-form">
             <h2>¿Apagar la Raspberry Pi?</h2>
             <p>Se cerrará JARVIS y perderás la conexión. Hazlo con el coche estacionado.</p>
-            <label>Clave de apagado
-              <input id="power-key" type="password" autocomplete="off" required
-                     minlength="16" maxlength="64" pattern="[a-zA-Z0-9]+" />
-            </label>
             <button type="button" id="power-cancel">Cancelar</button>
             <button type="submit">Confirmar apagado</button>
           </form>
@@ -113,6 +142,38 @@
         <p class="trip-note">Distancia estimada por OBD. La media incluye el ralentí y excluye las paradas con el motor apagado y los intervalos sin datos.</p>
         <div id="trips-status" role="status"></div>
       </div>
+      <details class="panel" id="trends">
+        <summary>Tendencias por kilometraje</summary>
+        <p class="trip-note">Tramos de 1.000 km medidos por JARVIS desde la activación del historial ponderado. El ralentí se calcula aparte por tiempo.</p>
+        <label>Sensor <select id="trend-pid"></select></label>
+        <label>Velocidad <select id="trend-speed">
+          <option value="all">Todas las velocidades</option>
+          <option value="idle">Ralentí</option>
+        </select></label>
+        <div id="trend-data" role="status"></div>
+      </details>
+      <details class="panel" id="scanner-panel">
+        <summary>Informe de Car Scanner · Kia Ceed</summary>
+        <div id="scanner-report"></div>
+      </details>
+      <div class="panel">
+        <h2>Historial local</h2>
+        <button id="clear-history" type="button" disabled>Borrar historial</button>
+        <p id="clear-result" role="status"></p>
+        <dialog id="clear-dialog">
+          <form id="clear-form">
+            <h2>¿Borrar todo el historial?</h2>
+            <p>Se eliminarán los trayectos (incluido el actual), las lecturas, los resúmenes y tendencias,
+            los eventos y los CSV de JARVIS. Se conservarán el informe de Car Scanner y los
+            datos de la centralita. Si el motor sigue en marcha empezará un nuevo trayecto.</p>
+            <label>Escribe BORRAR para confirmar. No se puede deshacer.
+              <input id="clear-word" required pattern="BORRAR" autocomplete="off" />
+            </label>
+            <button id="clear-cancel" type="button">Cancelar</button>
+            <button type="submit">Borrar definitivamente</button>
+          </form>
+        </dialog>
+      </div>
       <div id="trips-list"></div>
       <button id="trips-more" type="button" hidden>Ver anteriores</button>
     </section>
@@ -127,6 +188,9 @@
       </li>
       <li>
         <button data-tab="tab-trips" type="button">Trayectos</button>
+      </li>
+      <li>
+        <button data-tab="tab-health" type="button">Salud</button>
       </li>
       <li>
         <button data-tab="tab-leds" type="button" aria-label="Luces LED">

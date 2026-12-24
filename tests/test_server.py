@@ -273,7 +273,7 @@ def test_power_ws(client, monkeypatch, origin, confirm, expected):
     monkeypatch.setattr("src.web.server.power_command", control)
     with client.websocket_connect("/ws", headers={"origin": origin}) as ws:
         assert ws.receive_json()["power"] == "usb"
-        ws.send_json({"action": "shutdown", "confirm": confirm, "key": "a" * 20})
+        ws.send_json({"action": "shutdown", "confirm": confirm})
         assert ws.receive_json()["result"] == expected
         assert control.await_count == (2 if expected == "accepted" else 1)
 
@@ -283,3 +283,24 @@ def test_lifespan_closes_storage(mock_reader, mock_led_controller):
     with TestClient(create_app(mock_reader, mock_led_controller, on_shutdown=close)):
         close.assert_not_called()
     close.assert_called_once()
+
+
+def test_storage_alerts(client, monkeypatch):
+    from types import SimpleNamespace
+    from src.storage import space
+    clock = SimpleNamespace(monotonic=lambda: 0)
+    usage = SimpleNamespace(total=100, free=21)
+    monkeypatch.setattr(space, "time", clock)
+    monkeypatch.setattr(space, "shutil", SimpleNamespace(disk_usage=lambda path: usage))
+    assert client.get("/api/storage").json()["level"] == "ok"
+    usage.free = 20
+    assert client.get("/api/storage").json()["level"] == "ok"
+    clock.monotonic = lambda: 60
+    assert client.get("/api/storage").json()["level"] == "warning"
+    usage.free = 10
+    clock.monotonic = lambda: 120
+    with client.websocket_connect("/ws") as ws:
+        assert ws.receive_json()["_storage"]["level"] == "critical"
+    usage.free = 50
+    clock.monotonic = lambda: 180
+    assert client.get("/api/storage").json()["level"] == "ok"

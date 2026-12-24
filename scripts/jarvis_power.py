@@ -2,14 +2,12 @@
 import asyncio
 import logging
 import os
-import secrets
 import signal
 from pathlib import Path
 
 
 class Power:
-    def __init__(self, key, shutdown):
-        self.key = key
+    def __init__(self, shutdown):
         self.shutdown = shutdown
         self.lost = None
         self.state = "manual"
@@ -42,7 +40,7 @@ class Power:
     def command(self, line):
         if line == b"status":
             return "pending" if self.pending else self.state
-        if self.key and secrets.compare_digest(line, b"shutdown " + self.key):
+        if line == b"shutdown":
             return self.request()
         return "denied"
 
@@ -65,10 +63,7 @@ async def poweroff():
 
 
 async def main():
-    key = Path("/etc/jarvis-power.key").read_bytes().strip()
-    if not (16 <= len(key) <= 64 and key.isalnum()):
-        raise ValueError("Invalid shutdown key")
-    power = Power(key, poweroff)
+    power = Power(poweroff)
     ups = os.getenv("JARVIS_UPS") == "stubborn-zero"
     if ups:
         from gpiozero import InputDevice, OutputDevice

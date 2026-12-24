@@ -205,6 +205,10 @@ class BluetoothOBDConnection(OBDConnection):
         except Exception:
             logger.exception("No se pudo obtener el protocolo detectado")
 
+    def read_obfcm(self):
+        from .obfcm import read
+        return read(self._connection)
+
     def _resolve_commands(
         self, obd_module: Any, pids: List[str]
     ) -> Dict[str, Any]:

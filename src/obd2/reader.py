@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from src.config import SETTINGS
 from src.obd2.alerts import evaluate
+from src.obd2.sampling import Sampler
 from src.obd2.connector import OBDConnection, PIDReading, create_obd_connection
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,9 @@ class OBD2Reader:
         self._latest_data: Dict[str, Any] = {"dtcs": [], "connected": False}
         self._last_update: str = ""
         self._last_dtc_read: float = 0.0
+        self._sampler = Sampler()
+        self._next_obfcm = 0.0
+        self._obfcm = None
         self._last_connect_attempt: float = 0.0
         self._consecutive_failures = 0
         self._last_stopped_voltage: Optional[float] = None
@@ -155,15 +159,22 @@ class OBD2Reader:
             return sample
 
         readings: List[PIDReading] = []
-        for pid in self._pids:
+        # Medir tensión y RPM antes del resto de consultas al comenzar.
+        order = self._pids
+        if self._latest_data.get("_engine_state") != "running":
+            priority = {"CONTROL_MODULE_VOLTAGE": 0, "RPM": 1, "RUN_TIME": 2}
+            order = sorted(order, key=lambda pid: priority.get(pid, 3))
+        for pid in order:
             try:
                 reading = self._connection.query_pid(pid)
                 readings.append(reading)
-                sample[pid] = _serialize_value(reading.value)
+                sample[pid] = _serialize_value(reading.value) if reading.is_valid() else None
             except Exception:
                 logger.exception("Error leyendo PID %s", pid)
                 sample[pid] = None
 
+        if order is not self._pids:
+            readings.sort(key=lambda r: self._pids.index(r.pid))
         rpm = sample.get("RPM")
         valid = (isinstance(rpm, (int, float)) and not isinstance(rpm, bool)
                  and math.isfinite(rpm) and rpm >= 0
@@ -189,6 +200,23 @@ class OBD2Reader:
         else:
             sample["dtcs"] = self._latest_data.get("dtcs", [])
 
+        query = getattr(self._connection, "read_obfcm", None)
+        tick = time.monotonic()
+        just_stopped = (sample["_engine_state"] == "stopped"
+                        and self._latest_data.get("_engine_state") == "running")
+        if query and ((sample["_engine_state"] == "running" and tick >= self._next_obfcm)
+                      or (just_stopped and self._obfcm)):
+            try:
+                self._obfcm = query()
+            except Exception:
+                logger.warning("Sin respuesta OBFCM 09 17", exc_info=True)
+                self._obfcm = None
+            self._next_obfcm = tick + (15 if self._obfcm else 300)
+            if self._obfcm:
+                self._obfcm = dict(self._obfcm, ts=int(now))
+                sample["_counter_update"] = True
+        if self._obfcm:
+            sample["_obfcm"] = self._obfcm
         self._persist(sample, readings)
         return sample
 
@@ -197,7 +225,7 @@ class OBD2Reader:
         state = sample["_engine_state"]
         selected = []
         if state == "running":
-            selected = readings
+            selected = self._sampler.select(readings, sample, time.monotonic())
         elif state == "stopped":
             now = time.monotonic()
             if self._last_stopped_voltage is None or now - self._last_stopped_voltage >= 60:
@@ -215,11 +243,30 @@ class OBD2Reader:
         if self._on_sample is not None:
             # Los DTC y las transiciones siguen disponibles sin guardar el resto.
             stored = {r.pid: sample[r.pid] for r in selected}
+            if state == "running":
+                # La caché del panel no es una nueva lectura de los contadores.
+                stored["_live"] = sample.copy()
+                if not sample.get("_counter_update"):
+                    stored["_live"].pop("_obfcm", None)
+            if state == "stopped" and sample.get("CONTROL_MODULE_VOLTAGE") is not None:
+                stored["_before_start"] = sample["CONTROL_MODULE_VOLTAGE"]
+            if sample.get("_counter_update"):
+                stored["_obfcm"] = self._obfcm
             stored.update(connected=True, dtcs=sample["dtcs"], _engine_state=state)
             try:
                 self._on_sample(stored)
             except Exception:
                 logger.exception("Error en callback on_sample")
+
+    def clear_history(self, history, csv_logger):
+        # Excluir lecturas en curso hasta que ambos destinos se hayan vaciado.
+        with self._conn_lock:
+            history.clear()
+            self._sampler = Sampler()
+            self._next_obfcm = 0
+            self._last_stopped_voltage = None
+            if csv_logger:
+                csv_logger.clear()
 
     def get_latest(self) -> Dict[str, Any]:
         with self._lock:
